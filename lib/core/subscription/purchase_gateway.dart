@@ -14,9 +14,15 @@ abstract interface class PurchaseGateway {
   /// across devices and platforms, null goes back to an anonymous customer.
   Future<void> switchUser(String? appUserId);
 
-  /// What the store knows now. Offline, the store SDK answers from what it
-  /// last heard, with the original time in [SubscriptionState.checkedAt].
+  /// What the store knows now. The store SDK answers from what it last
+  /// heard while that is recent, and whenever it is offline, with the
+  /// original time in [SubscriptionState.checkedAt].
   Future<SubscriptionState> currentState();
+
+  /// What the store's server knows now, after it has been sent any purchase
+  /// it has not confirmed yet. Never answered from what the store SDK last
+  /// heard, which a payment that could not be confirmed is missing from.
+  Future<SubscriptionState> confirmedState();
 
   /// Changes the app did not ask for: a renewal, a refund, a pending
   /// purchase being approved.
@@ -25,10 +31,13 @@ abstract interface class PurchaseGateway {
   /// The plans on sale to this customer, with their own prices and trial.
   Future<List<SubscriptionPlan>> plans();
 
+  /// Fails with [PurchaseFailureKind.unconfirmed] when the store may have
+  /// taken the payment but it could not be confirmed.
   Future<SubscriptionState> purchase(SubscriptionPlan plan);
 
   /// Finds purchases made earlier with the same store account, for a new
-  /// phone or a reinstall.
+  /// phone or a reinstall. Fails with [PurchaseFailureKind.unconfirmed] when
+  /// a purchase may be there but could not be confirmed.
   Future<SubscriptionState> restore();
 
   /// Opens the App Store's own sheet for typing an offer code. iOS only:

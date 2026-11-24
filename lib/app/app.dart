@@ -85,6 +85,7 @@ class _RouteMintAppState extends State<RouteMintApp>
   bool _cloudRestoreRunning = false;
   bool _cloudStartupVerified = false;
   bool _autoDetectionRestoreRunning = false;
+  bool _autoDetectionRestoreQueued = false;
   bool _autoDetectionRecoveryCompleted = false;
   int _dataRefreshKey = 0;
   final _reviewActivity = ReviewActivity();
@@ -167,6 +168,7 @@ class _RouteMintAppState extends State<RouteMintApp>
       _dataRefreshKey++;
       _autoDetectionRecoveryCompleted = false;
       _autoDetectionRestoreRunning = false;
+      _autoDetectionRestoreQueued = false;
       _dailyCloudBackupRunning = false;
       _cloudRestoreRunning = false;
       _cloudStartupVerified = false;
@@ -224,8 +226,19 @@ class _RouteMintAppState extends State<RouteMintApp>
   ///
   /// The OS reclaims the app during long trips — routine while a delivery app
   /// holds the foreground — and detection has no way back on its own.
-  Future<void> _restoreAutoDetection(UserPreferences prefs) async {
-    if (!_accountReady || _autoDetectionRestoreRunning) return;
+  ///
+  /// Also runs when Pro returns: detection stopped for want of Pro, or not
+  /// restored because Pro was still unconfirmed, is marked the same way.
+  Future<void> _restoreAutoDetection(
+    UserPreferences prefs, {
+    bool retryIfBusy = false,
+  }) async {
+    if (!_accountReady) return;
+    if (_autoDetectionRestoreRunning) {
+      // The running check may have read its preferences before Pro arrived.
+      if (retryIfBusy) _autoDetectionRestoreQueued = true;
+      return;
+    }
     final scope = AccountDataStore.current;
     final revision = _accountRevision;
     _autoDetectionRestoreRunning = true;
@@ -272,6 +285,11 @@ class _RouteMintAppState extends State<RouteMintApp>
     } finally {
       if (_isCurrentAccount(scope, revision)) {
         _autoDetectionRestoreRunning = false;
+        if (_autoDetectionRestoreQueued) {
+          _autoDetectionRestoreQueued = false;
+          final latest = _preferences;
+          if (latest != null) unawaited(_restoreAutoDetection(latest));
+        }
       }
     }
   }
@@ -401,8 +419,12 @@ class _RouteMintAppState extends State<RouteMintApp>
     final prefs = _preferences;
     if (!mounted || prefs == null || _loadingAccount) return;
     final updated = _subscription.applyTo(prefs);
+    if (identical(updated, prefs)) return;
     // Pro features switch on or off at once, wherever the user is.
-    if (!identical(updated, prefs)) _changePreferences(updated);
+    _changePreferences(updated);
+    // Detection that stopped, or was not restored, for want of Pro comes
+    // back with it. Without Pro this call restores nothing.
+    _restoreAutoDetection(updated, retryIfBusy: true);
   }
 
   void _onOnboardingComplete(UserPreferences prefs) {

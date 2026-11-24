@@ -464,6 +464,9 @@ class TodayScreen extends StatefulWidget {
   final Future<void> Function() onCheckPermissions;
   final VoidCallback onOpenFuelLog;
 
+  /// Defaults to the real service; tests pass one that needs no Firebase.
+  final CloudBackupService? cloudBackupService;
+
   const TodayScreen({
     super.key,
     required this.strings,
@@ -477,6 +480,7 @@ class TodayScreen extends StatefulWidget {
     required this.onReviewTrips,
     required this.onCheckPermissions,
     required this.onOpenFuelLog,
+    this.cloudBackupService,
   });
 
   @override
@@ -487,7 +491,8 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
   final _taxService = TaxService();
   final _tripService = TripService();
   final _workModeService = WorkModeService();
-  final _cloudBackupService = CloudBackupService();
+  late final CloudBackupService _cloudBackupService =
+      widget.cloudBackupService ?? CloudBackupService();
   final _batteryService = BatteryOptimizationService();
   final _permissionService = LocationPermissionService();
   final _geocodingService = ReverseGeocodingService();
@@ -556,19 +561,23 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _enforceProEntitlements() async {
-    final entitlements = EntitlementService(widget.preferences);
-    if (entitlements.canUseAutoDetection) return;
+  /// Automatic detection does not keep running without Pro. The setting is
+  /// the user's and stays as it is: Pro can be missing for a moment, for
+  /// example at launch before the store has answered.
+  void _enforceProEntitlements() {
+    if (EntitlementService(widget.preferences).canUseAutoDetection) return;
+    // Called while building, and stopping makes other widgets rebuild.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _pauseAutoDetection());
+  }
 
-    if (widget.preferences.autoTripDetectionEnabled) {
-      widget.onPreferencesChanged(
-        widget.preferences.copyWith(autoTripDetectionEnabled: false),
-      );
+  Future<void> _pauseAutoDetection() async {
+    if (!mounted ||
+        EntitlementService(widget.preferences).canUseAutoDetection ||
+        !appAutoDetectionService.isMonitoring) {
+      return;
     }
-
-    if (appAutoDetectionService.isMonitoring) {
-      await appAutoDetectionService.stopMonitoring();
-    }
+    // Resumable, so the app can bring detection back when Pro returns.
+    await appAutoDetectionService.stopMonitoring(resumable: true);
   }
 
   /// Starting detection on Home is what switches the feature on for this
@@ -634,7 +643,9 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
       _hasWorkShift &&
       _hasCloudBackup;
 
+  // The setting outlives Pro, but the warning is about detection that runs.
   bool get _shouldShowTrackingSetupWarning =>
+      EntitlementService(widget.preferences).canUseAutoDetection &&
       widget.preferences.autoTripDetectionEnabled &&
       (_notificationsEnabled == false || _batteryUnrestricted == false);
 

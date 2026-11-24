@@ -13,16 +13,19 @@ import 'subscription_models.dart';
 /// The one place that knows whether Pro is on.
 ///
 /// It follows the app's account, asks the store at start and whenever the
-/// app comes back to the foreground, and keeps the last confirmed answer
-/// per account on the device so Pro neither flickers at launch nor drops
-/// while offline. Listeners are told whenever [isPremium] or [state] change.
+/// app comes back to the foreground, asks again shortly after an attempt
+/// that failed, and keeps the last confirmed answer per account on the
+/// device so Pro neither flickers at launch nor drops while offline.
+/// Listeners are told whenever [isPremium] or [state] change.
 class SubscriptionController extends ChangeNotifier {
   SubscriptionController({
     PurchaseGateway? gateway,
     DateTime Function()? clock,
     this.isTestStore = false,
+    List<Duration> refreshRetryDelays = defaultRefreshRetryDelays,
   }) : _gateway = gateway,
-       _clock = clock ?? DateTime.now;
+       _clock = clock ?? DateTime.now,
+       _refreshRetryDelays = refreshRetryDelays;
 
   /// Uses RevenueCat when this build has a key for the platform, and no
   /// store at all otherwise.
@@ -40,8 +43,18 @@ class SubscriptionController extends ChangeNotifier {
   /// backups, and a backup must never carry Pro to another device.
   static const snapshotKey = 'subscription_snapshot';
 
+  /// How long to wait before each new attempt after the store could not be
+  /// asked, or has not confirmed a payment yet. Past the last one, the next
+  /// look is the next return to the app.
+  static const defaultRefreshRetryDelays = [
+    Duration(seconds: 10),
+    Duration(seconds: 30),
+    Duration(seconds: 90),
+  ];
+
   final PurchaseGateway? _gateway;
   final DateTime Function() _clock;
+  final List<Duration> _refreshRetryDelays;
   final bool isTestStore;
 
   SubscriptionState _state = SubscriptionState.none;
@@ -49,12 +62,22 @@ class SubscriptionController extends ChangeNotifier {
   AccountDataScope? _connectedScope;
   StreamSubscription<SubscriptionState>? _updates;
   Future<void>? _queue;
+  Timer? _refreshRetry;
   int _generation = 0;
   bool _started = false;
   bool _lastPremium = false;
   bool _disposed = false;
   bool _handlingStoreCall = false;
   bool _updateRefreshPending = false;
+
+  /// The store has to be asked once more when the call in flight is over:
+  /// an update arrived during it, or it left a payment unconfirmed.
+  bool _refreshOwed = false;
+
+  /// How many more times the store's server is asked about a payment that
+  /// could not be confirmed. The store SDK's memory of the customer does
+  /// not hold such a payment, so an ordinary read would not show it.
+  int _confirmationsLeft = 0;
 
   /// False until the store is switched on for this build. Until then
   /// nothing can be bought, so every Pro feature is open to everyone.
@@ -92,6 +115,10 @@ class SubscriptionController extends ChangeNotifier {
     if (gateway == null) return;
     final generation = ++_generation;
     _scope = scope;
+    // An attempt still waiting belongs to the account that just left, and
+    // so does a payment that was waiting to be confirmed.
+    _cancelRefreshRetry();
+    _confirmationsLeft = 0;
     _setState(SubscriptionState.none);
     final saved = await _load(scope);
     if (generation != _generation || _disposed) return;
@@ -113,7 +140,10 @@ class SubscriptionController extends ChangeNotifier {
       _forCurrentAccount((gateway) => gateway.plans());
 
   /// Buys [plan]. Completes normally only when the store has taken the
-  /// purchase; Pro is then already on.
+  /// purchase; Pro is then already on. After a failure of the kind
+  /// [PurchaseFailureKind.unconfirmed], here or in [restore], the store's
+  /// server is asked again in the background, a few times if the payment
+  /// is slow to show up, and Pro turns on by itself.
   Future<void> purchase(SubscriptionPlan plan) => _forCurrentAccount(
     (gateway) => gateway.purchase(plan),
     accept: true,
@@ -146,19 +176,35 @@ class SubscriptionController extends ChangeNotifier {
     _scope = scope;
     final generation = _generation;
     return _enqueue(() async {
-      _checkAccount(scope, generation);
-      await _connect(scope, generation, rethrowFailure: true);
-      // An account may change while the native SDK is connecting.
-      _checkAccount(scope, generation);
-      _handlingStoreCall = true;
       try {
-        final result = await action(gateway);
         _checkAccount(scope, generation);
-        if (accept) await _accept(result as SubscriptionState);
+        await _connect(scope, generation, rethrowFailure: true);
+        // An account may change while the native SDK is connecting.
         _checkAccount(scope, generation);
-        return result;
+        _handlingStoreCall = true;
+        try {
+          final result = await action(gateway);
+          _checkAccount(scope, generation);
+          if (accept) await _accept(result as SubscriptionState);
+          _checkAccount(scope, generation);
+          return result;
+        } on PurchaseFailure catch (failure) {
+          // The store may have the payment. The caller gets the failure as
+          // it is; the answer is fetched again behind it, for as long as
+          // this is still the account that paid.
+          if (failure.kind == PurchaseFailureKind.unconfirmed &&
+              generation == _generation) {
+            // An ordinary read that was waiting must not hold this one up.
+            _cancelRefreshRetry();
+            _confirmationsLeft = _refreshRetryDelays.length + 1;
+            _refreshOwed = true;
+          }
+          rethrow;
+        } finally {
+          _handlingStoreCall = false;
+        }
       } finally {
-        _handlingStoreCall = false;
+        _refreshIfOwed();
       }
     });
   }
@@ -172,29 +218,78 @@ class SubscriptionController extends ChangeNotifier {
     }
   }
 
+  /// [retry] counts the attempts already made after a failure.
   Future<void> _connectAndRefresh(
     AccountDataScope scope,
-    int generation,
-  ) async {
-    await _connect(scope, generation);
-    if (_disposed ||
-        generation != _generation ||
-        !identical(_connectedScope, scope)) {
-      // Still on the previous customer, so its answer is not this account's.
-      _notifyIfPremiumChanged();
-      return;
-    }
-    _handlingStoreCall = true;
+    int generation, {
+    int retry = 0,
+  }) async {
     try {
-      final fresh = await _gateway!.currentState();
-      if (generation == _generation) await _accept(fresh);
-    } on PurchaseFailure catch (failure) {
-      _log('refresh skipped: $failure');
+      await _connect(scope, generation);
+      if (_disposed || generation != _generation) return;
+      if (!identical(_connectedScope, scope)) {
+        // Still on the previous customer, so its answer is not this account's.
+        _retryRefreshLater(scope, generation, retry);
+        return;
+      }
+      var answered = false;
+      // A payment waiting to be confirmed needs the store's server. Other
+      // reads in between stay ordinary while the next such attempt waits.
+      final confirming = _confirmationsLeft > 0 && _refreshRetry == null;
+      _handlingStoreCall = true;
+      try {
+        // This read covers whatever arrived before it.
+        _refreshOwed = false;
+        final gateway = _gateway!;
+        final fresh = await (confirming
+            ? gateway.confirmedState()
+            : gateway.currentState());
+        answered = true;
+        if (generation == _generation) {
+          if (confirming) _confirmationsLeft--;
+          await _accept(fresh);
+        }
+      } on PurchaseFailure catch (failure) {
+        _log('refresh skipped: $failure');
+      } finally {
+        _handlingStoreCall = false;
+      }
+      if (!answered) {
+        _retryRefreshLater(scope, generation, retry);
+      } else if (confirming && _confirmationsLeft > 0) {
+        // Asked, and the payment is not there yet: it may need longer.
+        _retryRefreshLater(
+          scope,
+          generation,
+          _refreshRetryDelays.length - _confirmationsLeft,
+        );
+      }
     } finally {
-      _handlingStoreCall = false;
+      // Even without an answer time has passed, and a period may have ended.
+      _notifyIfPremiumChanged();
+      _refreshIfOwed();
     }
-    // Even without an answer time has passed, and a period may have ended.
-    _notifyIfPremiumChanged();
+  }
+
+  /// The store could not be asked, or has not confirmed a payment yet.
+  /// Tries again after a while, a few times, for as long as [scope] stays
+  /// the active account.
+  void _retryRefreshLater(AccountDataScope scope, int generation, int retry) {
+    if (_disposed || generation != _generation) return;
+    _cancelRefreshRetry();
+    if (retry >= _refreshRetryDelays.length) return;
+    _refreshRetry = Timer(_refreshRetryDelays[retry], () {
+      _refreshRetry = null;
+      if (_disposed || generation != _generation) return;
+      unawaited(
+        _enqueue(() => _connectAndRefresh(scope, generation, retry: retry + 1)),
+      );
+    });
+  }
+
+  void _cancelRefreshRetry() {
+    _refreshRetry?.cancel();
+    _refreshRetry = null;
   }
 
   Future<void> _connect(
@@ -229,20 +324,38 @@ class SubscriptionController extends ChangeNotifier {
   void _onStoreUpdate(SubscriptionState update) {
     // Listener payloads have no reliable app-account identity. A delayed
     // event from the old customer only asks us to re-read the current one.
-    // Explicit SDK calls consume their own result and may emit events too.
-    if (_disposed ||
-        _handlingStoreCall ||
-        _updateRefreshPending ||
-        !identical(_connectedScope, _scope)) {
+    // A re-read that is already on its way covers this event as well, and
+    // reading can emit an event itself, so it never asks for another.
+    if (_disposed || _updateRefreshPending) return;
+    if (_handlingStoreCall) {
+      // Explicit SDK calls consume their own result and may emit events too,
+      // but a real change can arrive during one and must not be lost.
+      _refreshOwed = true;
       return;
     }
+    _refreshForUpdate();
+  }
+
+  void _refreshForUpdate() {
+    if (_updateRefreshPending || !identical(_connectedScope, _scope)) return;
     _updateRefreshPending = true;
     unawaited(refresh().whenComplete(() => _updateRefreshPending = false));
+  }
+
+  /// Runs the one refresh owed for what happened during the last store call.
+  void _refreshIfOwed() {
+    if (!_refreshOwed) return;
+    _refreshOwed = false;
+    if (!_disposed) _refreshForUpdate();
   }
 
   Future<void> _accept(SubscriptionState next) async {
     final scope = _scope;
     if (_disposed || scope == null) return;
+    if (next.isPremiumAt(_clock())) _confirmationsLeft = 0;
+    // The store has answered for this account: nothing is left to retry,
+    // unless a payment is still waiting to be confirmed.
+    if (_confirmationsLeft == 0) _cancelRefreshRetry();
     _setState(next);
     try {
       final preferences = await scope.getPreferences();
@@ -304,6 +417,7 @@ class SubscriptionController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _cancelRefreshRetry();
     unawaited(_updates?.cancel());
     super.dispose();
   }

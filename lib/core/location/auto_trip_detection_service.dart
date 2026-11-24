@@ -252,11 +252,17 @@ class AutoTripDetectionService {
   void completeAccountChange() => _changingAccount = false;
 
   /// Stops monitoring (and finalises any active trip).
-  Future<AutoStopOutcome> stopMonitoring() {
-    return _stopping ??= _stopMonitoring().whenComplete(() => _stopping = null);
+  ///
+  /// [resumable] is for a stop the user did not ask for. Detection stays
+  /// marked as running, so the app can bring it back by itself, the way it
+  /// does after a restart.
+  Future<AutoStopOutcome> stopMonitoring({bool resumable = false}) {
+    return _stopping ??= _stopMonitoring(
+      resumable: resumable,
+    ).whenComplete(() => _stopping = null);
   }
 
-  Future<AutoStopOutcome> _stopMonitoring() async {
+  Future<AutoStopOutcome> _stopMonitoring({required bool resumable}) async {
     if (state == AutoDetectionState.idle) return AutoStopOutcome.stopped;
 
     final account = _account ?? _captureAccount();
@@ -271,7 +277,7 @@ class AutoTripDetectionService {
     _subscription = null;
     _stopPositionPolling();
     await sub?.cancel();
-    await account.recoveryStore.setMonitoring(false);
+    await account.recoveryStore.setMonitoring(resumable);
     final finishingTrip = _finishingTrip;
     final alreadySaved = finishingTrip != null && await finishingTrip;
 

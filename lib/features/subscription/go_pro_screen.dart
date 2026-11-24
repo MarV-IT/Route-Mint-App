@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/help/help_catalog.dart';
 import '../../core/legal/legal_links.dart';
@@ -27,7 +28,7 @@ class GoProScreen extends StatefulWidget {
   State<GoProScreen> createState() => _GoProScreenState();
 }
 
-class _GoProScreenState extends State<GoProScreen> {
+class _GoProScreenState extends State<GoProScreen> with WidgetsBindingObserver {
   late final SubscriptionController _subscription =
       widget.subscription ?? appSubscription;
 
@@ -39,17 +40,42 @@ class _GoProScreenState extends State<GoProScreen> {
   /// A purchase or restore is with the store; nothing else may start.
   bool _busy = false;
 
+  /// The Google Play redeem page was opened and the user has not been back
+  /// since. Google Play does not tell the app what happened there.
+  bool _awaitingRedeem = false;
+
+  /// The app left the screen after that page was opened. A return without
+  /// it, from a closed "open with" list say, is not a return from the page.
+  bool _leftForRedeem = false;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _subscription.addListener(_onSubscriptionChanged);
     if (_subscription.storeEnabled && !_subscription.isPremium) _loadPlans();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _subscription.removeListener(_onSubscriptionChanged);
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!_awaitingRedeem) return;
+    if (state != AppLifecycleState.resumed) {
+      // Losing focus alone is not leaving the app.
+      if (state != AppLifecycleState.inactive) _leftForRedeem = true;
+      return;
+    }
+    _awaitingRedeem = false;
+    if (!_leftForRedeem) return;
+    // Back from Google Play: look for what the code started, once, so the
+    // user does not have to tap Restore purchase.
+    if (!_busy && !_subscription.isPremium) _restore(quiet: true);
   }
 
   void _onSubscriptionChanged() {
@@ -106,6 +132,8 @@ class _GoProScreenState extends State<GoProScreen> {
         // Closing the payment sheet is a decision, not an error.
         PurchaseFailureKind.cancelled => null,
         PurchaseFailureKind.pending => s.purchasePending,
+        // Maybe paid: nothing here may invite a second purchase.
+        PurchaseFailureKind.unconfirmed => s.purchaseUnconfirmed,
         PurchaseFailureKind.network => s.networkErrorCheckConnection,
         PurchaseFailureKind.notAllowed => s.purchaseNotAllowed,
         PurchaseFailureKind.alreadyOwned => s.purchaseAlreadyOwned,
@@ -118,22 +146,29 @@ class _GoProScreenState extends State<GoProScreen> {
     }
   }
 
-  Future<void> _restore() async {
+  /// [quiet] is for a restore the user did not ask for: it speaks up only
+  /// when it finds a purchase.
+  Future<void> _restore({bool quiet = false}) async {
     final s = widget.strings;
     setState(() => _busy = true);
     try {
       final found = await _subscription.restore();
       if (!mounted) return;
-      _say(found ? s.purchaseRestored : s.nothingToRestore);
+      if (found) {
+        _say(s.purchaseRestored);
+      } else if (!quiet) {
+        _say(s.nothingToRestore);
+      }
     } on PurchaseFailure catch (failure) {
       if (kDebugMode) debugPrint('[GoPro] restore failed: $failure');
-      if (!mounted) return;
+      if (!mounted || quiet) return;
       if (failure.kind == PurchaseFailureKind.cancelled) return;
-      _say(
-        failure.kind == PurchaseFailureKind.network
-            ? s.networkErrorCheckConnection
-            : s.plansUnavailable,
-      );
+      _say(switch (failure.kind) {
+        PurchaseFailureKind.network => s.networkErrorCheckConnection,
+        // Nothing was just paid here, so not the wording of a purchase.
+        PurchaseFailureKind.unconfirmed => s.restoreUnconfirmed,
+        _ => s.plansUnavailable,
+      });
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -162,7 +197,25 @@ class _GoProScreenState extends State<GoProScreen> {
       builder: (_) => _PromoCodeDialog(strings: s),
     );
     if (code == null || !mounted) return;
-    await openLegalLink(context, s, playRedeemUri(code));
+    // Set before the page opens, so that leaving for it is not missed.
+    _leftForRedeem = false;
+    _awaitingRedeem = true;
+    final opened = await _openRedeemPage(playRedeemUri(code));
+    // A page that never opened redeemed nothing: no look at the store then.
+    if (!opened) _awaitingRedeem = false;
+  }
+
+  /// Returns whether Google Play's redeem page opened. If it did not, the
+  /// address is shown so it can still be typed elsewhere.
+  Future<bool> _openRedeemPage(Uri uri) async {
+    var opened = false;
+    try {
+      opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (e) {
+      if (kDebugMode) debugPrint('[GoPro] could not open $uri: $e');
+    }
+    if (!opened && mounted) _say('${widget.strings.couldNotOpenLink} $uri');
+    return opened;
   }
 
   void _say(String message) {
@@ -174,15 +227,6 @@ class _GoProScreenState extends State<GoProScreen> {
   /// The store this device buys from, for the cancellation wording.
   String get _deviceStoreName =>
       defaultTargetPlatform == TargetPlatform.iOS ? 'App Store' : 'Google Play';
-
-  Uri get _manageUri =>
-      _subscription.state.managementUrl ??
-      (defaultTargetPlatform == TargetPlatform.iOS
-          ? Uri.parse('https://apps.apple.com/account/subscriptions')
-          : Uri.parse(
-              'https://play.google.com/store/account/subscriptions'
-              '?package=com.marvroute.app',
-            ));
 
   @override
   Widget build(BuildContext context) {
@@ -327,15 +371,7 @@ class _GoProScreenState extends State<GoProScreen> {
           Text(
             _subscription.isTestStore
                 ? s.testPaymentsNotice
-                : [
-                    if (selected.trial case final trial?)
-                      s.trialNotice(trialLength(trial, s)),
-                    if (selected.period == PlanPeriod.annual)
-                      s.subscriptionRenewsYearly(selected.priceText)
-                    else
-                      s.subscriptionRenewsMonthly(selected.priceText),
-                    s.cancelAnytimeIn(_deviceStoreName),
-                  ].join(' '),
+                : purchaseTerms(selected, _deviceStoreName, s),
             textAlign: TextAlign.center,
             style: theme.textTheme.bodySmall?.copyWith(color: muted),
           ),
@@ -442,7 +478,11 @@ class _GoProScreenState extends State<GoProScreen> {
       // Bought through a store: it is changed and cancelled there, not here.
       if (boughtIn != null && !_subscription.isTestStore) ...[
         FilledButton.tonalIcon(
-          onPressed: () => openLegalLink(context, s, _manageUri),
+          onPressed: () => openLegalLink(
+            context,
+            s,
+            manageSubscriptionUri(_subscription.state),
+          ),
           icon: const Icon(Icons.open_in_new),
           label: Text(s.manageSubscription),
         ),
@@ -509,7 +549,7 @@ class _Benefits extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final benefits = [
-      (Icons.picture_as_pdf_outlined, strings.proUnlimitedReports),
+      (Icons.picture_as_pdf_outlined, strings.proReportExport),
       (Icons.cloud_done_outlined, strings.proCloudBackup),
       (Icons.radar_outlined, strings.proAutoDetection),
       (Icons.local_gas_station_outlined, strings.proFuelSummaries),
@@ -751,38 +791,41 @@ class _PromoCodeDialogState extends State<_PromoCodeDialog> {
   Widget build(BuildContext context) {
     final s = widget.strings;
     final theme = Theme.of(context);
+    final note = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
     final code = _code.text.trim();
     return AlertDialog(
       title: Text(s.promoCodeTitle),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // What a code really gives: a free period, then a paid plan.
-            Text(s.promoCodeBody),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _code,
-              autofocus: true,
-              autocorrect: false,
-              enableSuggestions: false,
-              textCapitalization: TextCapitalization.characters,
-              onChanged: (_) => setState(() {}),
-              decoration: InputDecoration(
-                labelText: s.promoCodeFieldLabel,
-                border: const OutlineInputBorder(),
-              ),
+      // The title scrolls with the text: with a large font the title and the
+      // buttons alone are taller than a small phone.
+      scrollable: true,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // What a code really gives: a free period, then a paid plan.
+          Text(s.promoCodeBody),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _code,
+            autofocus: true,
+            autocorrect: false,
+            enableSuggestions: false,
+            textCapitalization: TextCapitalization.characters,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              labelText: s.promoCodeFieldLabel,
+              border: const OutlineInputBorder(),
             ),
-            const SizedBox(height: 12),
-            Text(
-              s.promoCodeAlternative,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 12),
+          // Directly under the field: its "there" is Google Play.
+          Text(s.promoCodeAlternative, style: note),
+          const SizedBox(height: 8),
+          // Google Play neither sends the user back nor reports to the app.
+          Text(s.promoCodeAfterRedeem, style: note),
+        ],
       ),
       actions: [
         TextButton(

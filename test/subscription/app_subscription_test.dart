@@ -79,6 +79,8 @@ void main() {
       subscription = SubscriptionController(
         gateway: gateway,
         clock: () => checkedAt,
+        // A retry left waiting would outlive the widget tree of a test.
+        refreshRetryDelays: const [],
       );
       auth.emit('A');
       await session.initialize();

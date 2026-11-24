@@ -58,6 +58,15 @@ class RevenueCatGateway implements PurchaseGateway {
       _guard(() async => _state(await Purchases.getCustomerInfo()));
 
   @override
+  Future<SubscriptionState> confirmedState() => _guard(() async {
+    // getCustomerInfo answers from the SDK's cache for as long as it has
+    // one. Without it the SDK first sends RevenueCat the purchases it has
+    // not confirmed, then fetches the customer record.
+    await Purchases.invalidateCustomerInfoCache();
+    return _state(await Purchases.getCustomerInfo());
+  });
+
+  @override
   Future<List<SubscriptionPlan>> plans() => _guard(() async {
     final offerings = await Purchases.getOfferings();
     final packages = offerings.current?.availablePackages ?? const <Package>[];
@@ -116,15 +125,17 @@ class RevenueCatGateway implements PurchaseGateway {
     }
     final result = await Purchases.purchase(PurchaseParams.package(package));
     return _state(result.customerInfo);
-  });
+  }, confirmsPurchase: true);
 
   @override
   Future<void> presentOfferCodeSheet() =>
       _guard(Purchases.presentCodeRedemptionSheet);
 
   @override
-  Future<SubscriptionState> restore() =>
-      _guard(() async => _state(await Purchases.restorePurchases()));
+  Future<SubscriptionState> restore() => _guard(
+    () async => _state(await Purchases.restorePurchases()),
+    confirmsPurchase: true,
+  );
 
   SubscriptionState _state(CustomerInfo info) => stateFromCustomerInfo(
     info,
@@ -132,11 +143,17 @@ class RevenueCatGateway implements PurchaseGateway {
     periodByProduct: _periodByProduct,
   );
 
-  Future<T> _guard<T>(Future<T> Function() call) async {
+  Future<T> _guard<T>(
+    Future<T> Function() call, {
+    bool confirmsPurchase = false,
+  }) async {
     try {
       return await call();
     } on PlatformException catch (error) {
-      throw failureFromPlatformException(error);
+      throw failureFromPlatformException(
+        error,
+        confirmsPurchase: confirmsPurchase,
+      );
     } on MissingPluginException catch (error) {
       throw PurchaseFailure(PurchaseFailureKind.store, '$error');
     }
@@ -234,7 +251,15 @@ SubscriptionPlan? planFromPackage(
   );
 }
 
-PurchaseFailure failureFromPlatformException(PlatformException error) {
+/// [confirmsPurchase] is for a purchase or a restore. Their receipt,
+/// credential and backend errors come from RevenueCat checking a purchase
+/// the store already holds, so the payment may have been taken. A lost
+/// connection has the same code before and after the payment and stays a
+/// network failure.
+PurchaseFailure failureFromPlatformException(
+  PlatformException error, {
+  bool confirmsPurchase = false,
+}) {
   PurchasesErrorCode code;
   try {
     code = PurchasesErrorHelper.getErrorCode(error);
@@ -244,6 +269,12 @@ PurchaseFailure failureFromPlatformException(PlatformException error) {
   final kind = switch (code) {
     PurchasesErrorCode.purchaseCancelledError => PurchaseFailureKind.cancelled,
     PurchasesErrorCode.paymentPendingError => PurchaseFailureKind.pending,
+    PurchasesErrorCode.invalidReceiptError ||
+    PurchasesErrorCode.missingReceiptFileError ||
+    PurchasesErrorCode.invalidCredentialsError ||
+    PurchasesErrorCode.unexpectedBackendResponseError ||
+    PurchasesErrorCode.unknownBackendError when confirmsPurchase =>
+      PurchaseFailureKind.unconfirmed,
     PurchasesErrorCode.networkError ||
     PurchasesErrorCode.offlineConnectionError ||
     PurchasesErrorCode.productRequestTimeout ||

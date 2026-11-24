@@ -29,6 +29,7 @@ import '../subscription/subscription_text.dart';
 import '../whats_new/whats_new_content.dart';
 import '../whats_new/whats_new_dialog.dart';
 import '../work_mode/work_mode_screen.dart';
+import 'delete_account_dialog.dart';
 import 'tracking_diagnostics_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
@@ -506,38 +507,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Future<void> _confirmDeleteAccount() async {
     final s = widget.strings;
+    // Taken before the dialog: a change of Pro while it is open rebuilds
+    // this screen from scratch, and the answer must still be acted on.
+    final messenger = ScaffoldMessenger.of(context);
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        icon: Icon(
-          Icons.delete_forever_outlined,
-          color: Theme.of(dialogContext).colorScheme.error,
-        ),
-        title: Text(s.deleteAccountConfirmTitle),
-        content: Text(s.deleteAccountConfirmBody),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(s.cancel),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(dialogContext).colorScheme.error,
-              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
-            ),
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(s.deleteAccountCta),
-          ),
-        ],
-      ),
+      builder: (_) =>
+          DeleteAccountDialog(strings: s, subscription: _subscription),
     );
 
     if (confirmed != true) return;
-    await _handleDeleteAccount();
+    await _handleDeleteAccount(s, messenger);
   }
 
-  Future<void> _handleDeleteAccount() async {
-    setState(() => _isDeletingAccount = true);
+  Future<void> _handleDeleteAccount(
+    AppStrings s,
+    ScaffoldMessengerState messenger,
+  ) async {
+    if (mounted) setState(() => _isDeletingAccount = true);
     try {
       await _accountDeletionService.deleteAccountAndData();
       _lastKnownUser = null;
@@ -552,10 +539,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
       if (kDebugMode) {
         debugPrint('[AccountDeletion] failed: $e');
       }
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(widget.strings.deleteAccountFailed)),
-      );
+      if (!messenger.mounted) return;
+      messenger.showSnackBar(SnackBar(content: Text(s.deleteAccountFailed)));
     } finally {
       if (mounted) setState(() => _isDeletingAccount = false);
     }

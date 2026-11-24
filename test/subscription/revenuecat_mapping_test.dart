@@ -344,10 +344,75 @@ void main() {
   });
 
   group('store errors', () {
-    PurchaseFailureKind kindOf(PurchasesErrorCode code) =>
-        failureFromPlatformException(
-          PlatformException(code: '${code.index}', message: 'details'),
-        ).kind;
+    PurchaseFailureKind kindOf(
+      PurchasesErrorCode code, {
+      bool confirmsPurchase = false,
+    }) => failureFromPlatformException(
+      PlatformException(code: '${code.index}', message: 'details'),
+      confirmsPurchase: confirmsPurchase,
+    ).kind;
+
+    /// What RevenueCat reports when it could not check a purchase the store
+    /// had already handed over.
+    const afterTheStore = [
+      PurchasesErrorCode.invalidReceiptError,
+      PurchasesErrorCode.missingReceiptFileError,
+      PurchasesErrorCode.invalidCredentialsError,
+      PurchasesErrorCode.unexpectedBackendResponseError,
+      PurchasesErrorCode.unknownBackendError,
+    ];
+
+    test('a purchase or restore that could not be checked may have been '
+        'paid for', () {
+      for (final code in afterTheStore) {
+        expect(
+          kindOf(code, confirmsPurchase: true),
+          PurchaseFailureKind.unconfirmed,
+          reason: code.name,
+        );
+      }
+    });
+
+    test('the same errors outside a purchase promise no payment', () {
+      // Loading the plans or reading the state takes no money.
+      for (final code in afterTheStore) {
+        expect(kindOf(code), PurchaseFailureKind.unknown, reason: code.name);
+      }
+    });
+
+    test('every other error of a purchase keeps its meaning', () {
+      for (final code in PurchasesErrorCode.values) {
+        if (afterTheStore.contains(code)) continue;
+        expect(
+          kindOf(code, confirmsPurchase: true),
+          kindOf(code),
+          reason: code.name,
+        );
+      }
+      for (final (code, kind) in [
+        (
+          PurchasesErrorCode.purchaseCancelledError,
+          PurchaseFailureKind.cancelled,
+        ),
+        (PurchasesErrorCode.paymentPendingError, PurchaseFailureKind.pending),
+        (PurchasesErrorCode.networkError, PurchaseFailureKind.network),
+        (
+          PurchasesErrorCode.offlineConnectionError,
+          PurchaseFailureKind.network,
+        ),
+        (
+          PurchasesErrorCode.purchaseNotAllowedError,
+          PurchaseFailureKind.notAllowed,
+        ),
+        (
+          PurchasesErrorCode.productAlreadyPurchasedError,
+          PurchaseFailureKind.alreadyOwned,
+        ),
+        (PurchasesErrorCode.storeProblemError, PurchaseFailureKind.store),
+      ]) {
+        expect(kindOf(code, confirmsPurchase: true), kind, reason: code.name);
+      }
+    });
 
     test('closing the payment sheet is a cancellation', () {
       expect(

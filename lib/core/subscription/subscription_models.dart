@@ -204,6 +204,10 @@ enum PurchaseFailureKind {
   /// Waiting on something outside the app: a parent's approval, or a slow
   /// payment method. Pro turns on by itself when the store confirms it.
   pending,
+
+  /// The store may have taken the payment, but it could not be confirmed
+  /// yet. Not a reason to pay again: Pro turns on by itself once it is.
+  unconfirmed,
   network,
 
   /// Purchases are switched off on this device or for this account.

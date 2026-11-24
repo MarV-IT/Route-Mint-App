@@ -17,6 +17,7 @@ import 'fakes.dart';
 
 void main() {
   const uk = AppStrings(AppLanguage.ukrainian);
+  const en = AppStrings(AppLanguage.english);
   late FakeGateway gateway;
   late SubscriptionController subscription;
 
@@ -27,6 +28,9 @@ void main() {
     subscription = SubscriptionController(
       gateway: gateway,
       clock: () => checkedAt,
+      // A second look at the store, left waiting after a payment that
+      // could not be confirmed, would outlive the widget tree of a test.
+      refreshRetryDelays: const [],
     );
   });
 
@@ -82,7 +86,7 @@ void main() {
 
       expect(find.text(uk.proFreeNowTitle), findsOneWidget);
       expect(find.text(uk.proFreeNowBody), findsOneWidget);
-      expect(find.text(uk.proUnlimitedReports), findsOneWidget);
+      expect(find.text(uk.proReportExport), findsOneWidget);
       // Nothing is locked, nothing is sold, and nobody is invited to buy.
       expect(find.byIcon(Icons.lock_outline), findsNothing);
       expect(find.text(uk.goPro), findsNothing);
@@ -135,7 +139,7 @@ void main() {
 
       // What is included, in short.
       for (final benefit in [
-        uk.proUnlimitedReports,
+        uk.proReportExport,
         uk.proCloudBackup,
         uk.proAutoDetection,
         uk.proFuelSummaries,
@@ -154,10 +158,12 @@ void main() {
 
       // The yearly plan is preselected, and it comes with a trial.
       expect(find.text(uk.startFreeTrial), findsOneWidget);
-      final terms = find.textContaining(r'Підписка коштує $39.99 на рік');
+      final terms = find.textContaining(
+        r'7 днів безкоштовно, потім $39.99 на рік',
+      );
       expect(terms, findsOneWidget);
       final termsText = tester.widget<Text>(terms).data!;
-      expect(termsText, contains('Безкоштовний період: 7 днів.'));
+      expect(termsText, contains('списується автоматично'));
       expect(termsText, contains('поновлюється автоматично'));
       expect(termsText, contains('Google Play'));
       expect(termsText, contains('24 години'));
@@ -165,6 +171,60 @@ void main() {
       expect(find.text(uk.restorePurchase), findsOneWidget);
       expect(find.text(uk.termsOfService), findsOneWidget);
       expect(find.text(uk.privacyPolicy), findsOneWidget);
+    });
+
+    testWidgets('with a trial the terms say in one sentence what is free and '
+        'what is charged after it', (tester) async {
+      await open(tester, strings: en);
+
+      final terms = tester
+          .widget<Text>(find.textContaining('7 days free'))
+          .data!;
+      expect(
+        terms,
+        startsWith(
+          r'7 days free, then $39.99 per year, charged automatically unless '
+          'you cancel before the trial ends. ',
+        ),
+      );
+      // Neither the trial nor the price is said a second time.
+      expect('7 days'.allMatches(terms), hasLength(1));
+      expect(r'$39.99'.allMatches(terms), hasLength(1));
+      expect(terms, isNot(contains('Free trial')));
+      expect(terms, contains('renews automatically every year'));
+      expect(terms, endsWith(en.cancelAnytimeIn('Google Play')));
+    });
+
+    testWidgets('the trial sentence follows the plan that is selected', (
+      tester,
+    ) async {
+      gateway.offered = const [
+        annualPlan,
+        SubscriptionPlan(
+          id: r'$rc_monthly',
+          period: PlanPeriod.monthly,
+          priceText: '4,99 €',
+          price: 4.99,
+          currencyCode: 'EUR',
+          trial: FreeTrial(2, TrialUnit.week),
+        ),
+      ];
+      await open(tester, strings: en);
+      await tester.tap(find.text('4,99 € / month'));
+      await tester.pump();
+
+      final terms = tester
+          .widget<Text>(find.textContaining('2 weeks free'))
+          .data!;
+      expect(
+        terms,
+        startsWith(
+          '2 weeks free, then 4,99 € per month, charged automatically unless '
+          'you cancel before the trial ends. ',
+        ),
+      );
+      expect(terms, contains('renews automatically every month'));
+      expect(find.textContaining('7 days free'), findsNothing);
     });
 
     testWidgets('the price is the largest text on a plan', (tester) async {
@@ -183,20 +243,25 @@ void main() {
       await tester.tap(find.text(r'$4.99 / місяць'));
       await tester.pump();
 
-      // No trial on this plan, so no promise of one.
+      // No trial on this plan, so no promise of one: the terms are only the
+      // price with its renewal, and how to cancel.
       expect(find.text(uk.subscribeNow), findsOneWidget);
       expect(find.text(uk.startFreeTrial), findsNothing);
-      final terms = tester
-          .widget<Text>(find.textContaining(r'Підписка коштує $4.99 на місяць'))
-          .data!;
-      expect(terms, isNot(contains('Безкоштовний період')));
+      expect(
+        find.text(
+          '${uk.subscriptionRenewsMonthly(r'$4.99')} '
+          '${uk.cancelAnytimeIn('Google Play')}',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('безкоштовно, потім'), findsNothing);
     });
 
     testWidgets('on iPhone the terms name the App Store', (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
       await open(tester);
       final terms = tester
-          .widget<Text>(find.textContaining(r'Підписка коштує $39.99 на рік'))
+          .widget<Text>(find.textContaining(r'потім $39.99 на рік'))
           .data!;
       debugDefaultTargetPlatformOverride = null;
 
@@ -235,6 +300,49 @@ void main() {
       await open(tester);
       expect(find.text(uk.plansUnavailable), findsOneWidget);
       expect(find.text(uk.subscribeNow), findsNothing);
+    });
+
+    test('in every language a trial is said once, with its length and the '
+        'price after it, and a plan without one reads as before', () {
+      const monthlyWithTrial = SubscriptionPlan(
+        id: r'$rc_monthly',
+        period: PlanPeriod.monthly,
+        priceText: r'$4.99',
+        price: 4.99,
+        currencyCode: 'USD',
+        trial: FreeTrial(1, TrialUnit.month),
+      );
+      for (final language in AppLanguage.values) {
+        final s = AppStrings(language);
+
+        final yearly = purchaseTerms(annualPlan, 'Google Play', s);
+        expect(
+          yearly,
+          '${s.trialThenYearly(s.trialDays(7), r'$39.99')} '
+          '${s.subscriptionRenewsEveryYear} '
+          '${s.cancelAnytimeIn('Google Play')}',
+          reason: '$language',
+        );
+        expect(s.trialDays(7).allMatches(yearly), hasLength(1));
+        expect(r'$39.99'.allMatches(yearly), hasLength(1));
+
+        final monthly = purchaseTerms(monthlyWithTrial, 'App Store', s);
+        expect(
+          monthly,
+          '${s.trialThenMonthly(s.trialMonths(1), r'$4.99')} '
+          '${s.subscriptionRenewsEveryMonth} '
+          '${s.cancelAnytimeIn('App Store')}',
+          reason: '$language',
+        );
+        expect(r'$4.99'.allMatches(monthly), hasLength(1));
+
+        expect(
+          purchaseTerms(monthlyPlan, 'Google Play', s),
+          '${s.subscriptionRenewsMonthly(r'$4.99')} '
+          '${s.cancelAnytimeIn('Google Play')}',
+          reason: '$language',
+        );
+      }
     });
   });
 
@@ -319,6 +427,7 @@ void main() {
 
     for (final (kind, message) in [
       (PurchaseFailureKind.pending, uk.purchasePending),
+      (PurchaseFailureKind.unconfirmed, uk.purchaseUnconfirmed),
       (PurchaseFailureKind.network, uk.networkErrorCheckConnection),
       (PurchaseFailureKind.notAllowed, uk.purchaseNotAllowed),
       (PurchaseFailureKind.alreadyOwned, uk.purchaseAlreadyOwned),
@@ -338,6 +447,48 @@ void main() {
         expect(find.text(uk.startFreeTrial), findsOneWidget);
       });
     }
+
+    testWidgets('a payment the store took but could not confirm turns Pro on '
+        'by itself, without a second purchase', (tester) async {
+      gateway.purchaseFailure = const PurchaseFailure(
+        PurchaseFailureKind.unconfirmed,
+      );
+      await open(tester);
+      // The store has the payment although the purchase call failed, and
+      // the store SDK still remembers the customer without Pro.
+      gateway
+        ..byUser['A'] = activeAnnual
+        ..cached = SubscriptionState.none;
+      await tester.tap(find.text(uk.startFreeTrial));
+      await tester.pumpAndSettle();
+
+      expect(find.text(uk.purchaseUnconfirmed), findsOneWidget);
+      expect(find.text(uk.proActive), findsOneWidget);
+      expect(
+        gateway.calls.where((call) => call.startsWith('purchase')),
+        hasLength(1),
+      );
+    });
+
+    test('in every language an unconfirmed payment points to Restore '
+        'purchase and never asks to try again', () {
+      for (final language in AppLanguage.values) {
+        final s = AppStrings(language);
+        expect(
+          s.purchaseUnconfirmed,
+          contains(s.restorePurchase),
+          reason: '$language',
+        );
+        // How the plain failure ends: "Try again."
+        final tryAgain = s.purchaseFailed.split('. ').last;
+        expect(tryAgain, isNot(s.purchaseFailed), reason: '$language');
+        expect(
+          s.purchaseUnconfirmed,
+          isNot(contains(tryAgain)),
+          reason: '$language',
+        );
+      }
+    });
 
     testWidgets('a pending purchase switches the screen over when the store '
         'approves it', (tester) async {
@@ -387,6 +538,47 @@ void main() {
       await tester.tap(find.text(uk.restorePurchase));
       await tester.pumpAndSettle();
       expect(find.text(uk.networkErrorCheckConnection), findsOneWidget);
+    });
+
+    testWidgets('purchases that could not be checked are not called '
+        'unavailable, and no payment is spoken of', (tester) async {
+      gateway.restoreFailure = const PurchaseFailure(
+        PurchaseFailureKind.unconfirmed,
+      );
+      await open(tester);
+      await tester.tap(find.text(uk.restorePurchase));
+      await tester.pumpAndSettle();
+
+      expect(find.text(uk.restoreUnconfirmed), findsOneWidget);
+      expect(find.text(uk.plansUnavailable), findsNothing);
+      // Nothing was just paid: that is the wording of a purchase.
+      expect(find.text(uk.purchaseUnconfirmed), findsNothing);
+      expect(find.text(uk.startFreeTrial), findsOneWidget);
+    });
+
+    test('in every language a restore that could not be checked has its '
+        'own words and names the Restore purchase button', () {
+      for (final language in AppLanguage.values) {
+        final s = AppStrings(language);
+        expect(
+          s.restoreUnconfirmed,
+          contains(s.restorePurchase),
+          reason: '$language',
+        );
+        expect(
+          s.restoreUnconfirmed,
+          isNot(s.purchaseUnconfirmed),
+          reason: '$language',
+        );
+      }
+    });
+
+    testWidgets('any other store problem asks to try later', (tester) async {
+      gateway.restoreFailure = const PurchaseFailure(PurchaseFailureKind.store);
+      await open(tester);
+      await tester.tap(find.text(uk.restorePurchase));
+      await tester.pumpAndSettle();
+      expect(find.text(uk.plansUnavailable), findsOneWidget);
     });
   });
 
@@ -468,12 +660,16 @@ void main() {
     const launcher = MethodChannel('plugins.flutter.io/url_launcher');
     late List<MethodCall> launched;
 
+    /// Whether the device finds something to open a link with.
+    late bool opens;
+
     setUp(() {
       launched = [];
+      opens = true;
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(launcher, (call) async {
             launched.add(call);
-            return true;
+            return opens;
           });
     });
 
@@ -482,6 +678,26 @@ void main() {
           .setMockMethodCallHandler(launcher, null);
     });
 
+    /// Types a code and leaves for Google Play with it.
+    Future<void> leaveForGooglePlay(WidgetTester tester) async {
+      await tester.tap(find.text(uk.havePromoCode));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'MARVFREE');
+      await tester.pump();
+      await tester.tap(find.text(uk.redeemInGooglePlay));
+      await tester.pumpAndSettle();
+    }
+
+    /// The app goes to the background and comes to the front again.
+    Future<void> comeBack(WidgetTester tester) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+    }
+
+    Iterable<String> restores() =>
+        gateway.calls.where((call) => call == 'restore');
+
     testWidgets('Android: the code is handed to Google Play to redeem', (
       tester,
     ) async {
@@ -489,9 +705,17 @@ void main() {
       await tester.tap(find.text(uk.havePromoCode));
       await tester.pumpAndSettle();
 
-      // Says plainly what a code gives before asking for it.
+      // Says plainly what a code gives before asking for it, and what to
+      // do afterwards: Google Play does not bring the user back.
       expect(find.text(uk.promoCodeBody), findsOneWidget);
+      expect(find.text(uk.promoCodeAfterRedeem), findsOneWidget);
       expect(find.text(uk.promoCodeAlternative), findsOneWidget);
+      // "If the code is not accepted there" means Google Play, so it comes
+      // before the line about being back in the app.
+      expect(
+        tester.getTopLeft(find.text(uk.promoCodeAlternative)).dy,
+        lessThan(tester.getTopLeft(find.text(uk.promoCodeAfterRedeem)).dy),
+      );
       FilledButton redeem() => tester.widget<FilledButton>(
         find.widgetWithText(FilledButton, uk.redeemInGooglePlay),
       );
@@ -520,6 +744,153 @@ void main() {
 
       expect(launched, isEmpty);
       expect(find.text(uk.startFreeTrial), findsOneWidget);
+
+      // No code went to Google Play, so there is nothing to look for.
+      await comeBack(tester);
+      expect(restores(), isEmpty);
+    });
+
+    testWidgets('Android: back from Google Play, what the code started is '
+        'found without a tap', (tester) async {
+      await open(tester);
+      await leaveForGooglePlay(tester);
+      expect(restores(), isEmpty);
+
+      gateway.restored = activeAnnual;
+      await comeBack(tester);
+
+      expect(restores(), hasLength(1));
+      expect(find.text(uk.purchaseRestored), findsOneWidget);
+      expect(find.text(uk.proActive), findsOneWidget);
+    });
+
+    testWidgets('Android: back without a subscription nothing is said, and '
+        'the store is asked only once', (tester) async {
+      await open(tester);
+      await leaveForGooglePlay(tester);
+      await comeBack(tester);
+
+      expect(restores(), hasLength(1));
+      expect(find.byType(SnackBar), findsNothing);
+      // The paywall is as it was, Restore purchase included.
+      expect(
+        tester
+            .widget<TextButton>(
+              find.widgetWithText(TextButton, uk.restorePurchase),
+            )
+            .onPressed,
+        isNotNull,
+      );
+
+      // A later return to the app is an ordinary one.
+      await comeBack(tester);
+      expect(restores(), hasLength(1));
+    });
+
+    testWidgets('Android: a look at the store that fails after the return '
+        'stays silent', (tester) async {
+      gateway.restoreFailure = const PurchaseFailure(
+        PurchaseFailureKind.network,
+      );
+      await open(tester);
+      await leaveForGooglePlay(tester);
+      await comeBack(tester);
+
+      expect(restores(), hasLength(1));
+      expect(find.byType(SnackBar), findsNothing);
+      expect(
+        tester.widget<FilledButton>(find.byType(FilledButton).last).onPressed,
+        isNotNull,
+      );
+    });
+
+    testWidgets('Android: when Google Play does not open, that is said and '
+        'nothing is looked for on the next return', (tester) async {
+      opens = false;
+      // A subscription the store account already holds must stay untouched.
+      gateway.restored = activeAnnual;
+      await open(tester);
+      await leaveForGooglePlay(tester);
+      expect(find.textContaining(uk.couldNotOpenLink), findsOneWidget);
+
+      await comeBack(tester);
+
+      expect(restores(), isEmpty);
+      expect(subscription.isPremium, isFalse);
+      expect(find.text(uk.purchaseRestored), findsNothing);
+    });
+
+    testWidgets('Android: losing focus without leaving the app is not a '
+        'return from Google Play', (tester) async {
+      gateway.restored = activeAnnual;
+      await open(tester);
+      await leaveForGooglePlay(tester);
+
+      // An "open with" list was shown over the app and closed again.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(restores(), isEmpty);
+
+      // The next return is an ordinary one.
+      await comeBack(tester);
+      expect(restores(), isEmpty);
+      expect(subscription.isPremium, isFalse);
+    });
+
+    test('in every language the dialog names the Restore purchase button', () {
+      for (final language in AppLanguage.values) {
+        final s = AppStrings(language);
+        expect(
+          s.promoCodeAfterRedeem,
+          contains(s.restorePurchase),
+          reason: '$language',
+        );
+      }
+    });
+
+    testWidgets('Android: the dialog fits 320x568 at 3x text in every '
+        'language', (tester) async {
+      for (final language in AppLanguage.values) {
+        SharedPreferences.setMockInitialValues({});
+        final strings = AppStrings(language);
+        late FakeGateway store;
+        late SubscriptionController controller;
+        await tester.runAsync(() async {
+          store = FakeGateway();
+          controller = SubscriptionController(
+            gateway: store,
+            clock: () => checkedAt,
+          );
+        });
+        await open(
+          tester,
+          controller: controller,
+          strings: strings,
+          size: const Size(320, 568),
+          textScaler: const TextScaler.linear(3),
+        );
+        final link = find.text(strings.havePromoCode);
+        await tester.scrollUntilVisible(
+          link,
+          300,
+          scrollable: find.byType(Scrollable).first,
+          maxScrolls: 200,
+        );
+        // Scrolling stops as soon as the link shows; bring all of it up.
+        await tester.ensureVisible(link);
+        await tester.pumpAndSettle();
+        await tester.tap(link);
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull, reason: '$language');
+        expect(find.text(strings.promoCodeAfterRedeem), findsOneWidget);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        controller.dispose();
+        await store.close();
+        AccountDataStore.resetForTesting();
+      }
     });
 
     testWidgets('iPhone: opens the App Store sheet for offer codes', (

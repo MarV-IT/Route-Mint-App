@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import '../../core/localization/app_strings.dart';
 import '../../core/subscription/subscription_models.dart';
 
@@ -41,6 +43,17 @@ String? storeName(SubscriptionStore store) => switch (store) {
   SubscriptionStore.other => null,
 };
 
+/// The store's own page for changing or cancelling the subscription: the
+/// one the store named for this customer, or else this device's store.
+Uri manageSubscriptionUri(SubscriptionState state) =>
+    state.managementUrl ??
+    (defaultTargetPlatform == TargetPlatform.iOS
+        ? Uri.parse('https://apps.apple.com/account/subscriptions')
+        : Uri.parse(
+            'https://play.google.com/store/account/subscriptions'
+            '?package=com.marvroute.app',
+          ));
+
 /// Google Play's own page for redeeming [code]; it fills the code in.
 Uri playRedeemUri(String code) =>
     Uri.https('play.google.com', '/redeem', {'code': code.trim()});
@@ -51,6 +64,27 @@ String planPrice(SubscriptionPlan plan, AppStrings s) => switch (plan.period) {
   PlanPeriod.monthly => s.pricePerMonth(plan.priceText),
   PlanPeriod.other => plan.priceText,
 };
+
+/// What both stores require next to the button that starts the charge:
+/// price, period, renewal and how to cancel in [store]. A free trial comes
+/// first, with what is charged when it ends.
+String purchaseTerms(SubscriptionPlan plan, String store, AppStrings s) {
+  final yearly = plan.period == PlanPeriod.annual;
+  final price = plan.priceText;
+  return [
+    if (plan.trial case final trial?) ...[
+      yearly
+          ? s.trialThenYearly(trialLength(trial, s), price)
+          : s.trialThenMonthly(trialLength(trial, s), price),
+      // The price is in the sentence above; this one adds the renewal.
+      yearly ? s.subscriptionRenewsEveryYear : s.subscriptionRenewsEveryMonth,
+    ] else
+      yearly
+          ? s.subscriptionRenewsYearly(price)
+          : s.subscriptionRenewsMonthly(price),
+    s.cancelAnytimeIn(store),
+  ].join(' ');
+}
 
 /// Whole percent saved by paying for [annual] instead of twelve [monthly]
 /// periods, or null when there is nothing worth advertising.

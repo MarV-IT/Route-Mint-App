@@ -854,13 +854,13 @@ class AppStrings {
     fa: 'با ابزارهای Pro گزارش‌های بهتر بسازید، داده‌ها را محافظت کنید و هزینه‌ها را پیگیری کنید.',
   );
 
-  String get proUnlimitedReports => _value(
-    en: 'Unlimited PDF and CSV reports',
-    es: 'Informes PDF y CSV ilimitados',
-    fr: 'Rapports PDF et CSV illimités',
-    ru: 'Неограниченные PDF и CSV отчёты',
-    uk: 'Необмежені PDF та CSV звіти',
-    fa: 'گزارش‌های PDF و CSV نامحدود',
+  String get proReportExport => _value(
+    en: 'PDF and CSV report export',
+    es: 'Exportación de informes en PDF y CSV',
+    fr: 'Export des rapports en PDF et CSV',
+    ru: 'Экспорт отчётов в PDF и CSV',
+    uk: 'Експорт звітів у PDF і CSV',
+    fa: 'خروجی گزارش‌ها به PDF و CSV',
   );
 
   String get proCloudBackup => _value(
@@ -868,7 +868,7 @@ class AppStrings {
     es: 'Copia en la nube',
     fr: 'Sauvegarde cloud',
     ru: 'Облачная резервная копия',
-    uk: 'Cloud backup',
+    uk: 'Хмарна резервна копія',
     fa: 'پشتیبان ابری',
   );
 
@@ -1073,13 +1073,43 @@ class AppStrings {
     fa: 'اشتراک ماهانه $price است و تا زمانی که لغو نکنید خودکار تمدید می‌شود.',
   );
 
-  String trialNotice(String length) => _value(
-    en: 'Free trial: $length. Cancel before it ends and you are not charged.',
-    es: 'Prueba gratuita: $length. Si cancelas antes de que termine, no se te cobra nada.',
-    fr: "Essai gratuit : $length. Si vous annulez avant la fin, rien n'est facturé.",
-    ru: 'Бесплатный период: $length. Если отменить до его окончания, оплата не списывается.',
-    uk: 'Безкоштовний період: $length. Якщо скасувати до його завершення, оплата не знімається.',
-    fa: 'دوره رایگان: $length. اگر پیش از پایان آن لغو کنید، هزینه‌ای پرداخت نمی‌کنید.',
+  /// For a plan with a free trial: what is free and what is charged after
+  /// it. [length] is a length of time such as [trialDays] gives.
+  String trialThenYearly(String length, String price) => _value(
+    en: '$length free, then $price per year, charged automatically unless you cancel before the trial ends.',
+    es: '$length gratis y después $price al año, con cobro automático si no cancelas antes de que termine la prueba.',
+    fr: "$length d'essai gratuit, puis $price par an, facturés automatiquement sauf si vous annulez avant la fin de l'essai.",
+    ru: '$length бесплатно, затем $price в год: оплата списывается автоматически, если не отменить до конца бесплатного периода.',
+    uk: '$length безкоштовно, потім $price на рік: оплата списується автоматично, якщо не скасувати до кінця безкоштовного періоду.',
+    fa: '$length رایگان، سپس $price در سال؛ اگر پیش از پایان دوره رایگان لغو نکنید، هزینه خودکار کسر می‌شود.',
+  );
+
+  String trialThenMonthly(String length, String price) => _value(
+    en: '$length free, then $price per month, charged automatically unless you cancel before the trial ends.',
+    es: '$length gratis y después $price al mes, con cobro automático si no cancelas antes de que termine la prueba.',
+    fr: "$length d'essai gratuit, puis $price par mois, facturés automatiquement sauf si vous annulez avant la fin de l'essai.",
+    ru: '$length бесплатно, затем $price в месяц: оплата списывается автоматически, если не отменить до конца бесплатного периода.',
+    uk: '$length безкоштовно, потім $price на місяць: оплата списується автоматично, якщо не скасувати до кінця безкоштовного періоду.',
+    fa: '$length رایگان، سپس $price در ماه؛ اگر پیش از پایان دوره رایگان لغو نکنید، هزینه خودکار کسر می‌شود.',
+  );
+
+  /// Follows [trialThenYearly], which has already named the price.
+  String get subscriptionRenewsEveryYear => _value(
+    en: 'The subscription renews automatically every year until you cancel.',
+    es: 'La suscripción se renueva automáticamente cada año hasta que la canceles.',
+    fr: "L'abonnement se renouvelle automatiquement chaque année jusqu'à ce que vous l'annuliez.",
+    ru: 'Подписка продлевается автоматически каждый год, пока вы её не отмените.',
+    uk: 'Підписка поновлюється автоматично щороку, доки ви її не скасуєте.',
+    fa: 'اشتراک تا زمانی که لغو نکنید هر سال خودکار تمدید می‌شود.',
+  );
+
+  String get subscriptionRenewsEveryMonth => _value(
+    en: 'The subscription renews automatically every month until you cancel.',
+    es: 'La suscripción se renueva automáticamente cada mes hasta que la canceles.',
+    fr: "L'abonnement se renouvelle automatiquement chaque mois jusqu'à ce que vous l'annuliez.",
+    ru: 'Подписка продлевается автоматически каждый месяц, пока вы её не отмените.',
+    uk: 'Підписка поновлюється автоматично щомісяця, доки ви її не скасуєте.',
+    fa: 'اشتراک تا زمانی که لغو نکنید هر ماه خودکار تمدید می‌شود.',
   );
 
   String cancelAnytimeIn(String store) => _value(
@@ -1145,6 +1175,15 @@ class AppStrings {
     fa: 'اگر کد در آنجا پذیرفته نشد، یک طرح را انتخاب کنید، روی دکمه اشتراک بزنید و در صفحه Google Play روش پرداخت را باز کرده و «استفاده از کد» را انتخاب کنید.',
   );
 
+  String get promoCodeAfterRedeem => _value(
+    en: 'After redeeming the code, come back to the app. If Pro is not on, tap Restore purchase.',
+    es: 'Después de canjear el código, vuelve a la aplicación. Si Pro no está activo, toca Restaurar compra.',
+    fr: "Après avoir utilisé le code, revenez dans l'application. Si Pro n'est pas activé, touchez Restaurer l'achat.",
+    ru: 'После активации кода вернитесь в приложение. Если Pro не включился, нажмите «Восстановить покупку».',
+    uk: 'Після активації коду поверніться в додаток. Якщо Pro не ввімкнувся, натисніть «Відновити покупку».',
+    fa: 'پس از استفاده از کد، به برنامه برگردید. اگر Pro فعال نشد، روی «بازیابی خرید» بزنید.',
+  );
+
   String get restorePurchase => _value(
     en: 'Restore purchase',
     es: 'Restaurar compra',
@@ -1188,6 +1227,27 @@ class AppStrings {
     ru: 'Покупка ожидает подтверждения или оплаты. Pro включится сам, когда она пройдёт.',
     uk: 'Покупка очікує підтвердження або оплати. Pro увімкнеться сам, щойно вона пройде.',
     fa: 'خرید در انتظار تأیید یا پرداخت است. پس از تکمیل، Pro خودکار فعال می‌شود.',
+  );
+
+  /// The store may have the payment: this must never invite a second try.
+  String get purchaseUnconfirmed => _value(
+    en: 'The payment may have been received. Pro will turn on shortly. If it does not, tap Restore purchase.',
+    es: 'Es posible que el pago se haya recibido. Pro se activará en breve. Si no se activa, toca Restaurar compra.',
+    fr: "Le paiement a peut-être été reçu. Pro s'activera sous peu. Sinon, touchez Restaurer l'achat.",
+    ru: 'Возможно, оплата получена. Pro скоро включится. Если этого не произойдёт, нажмите «Восстановить покупку».',
+    uk: 'Можливо, оплату отримано. Pro скоро увімкнеться. Якщо цього не станеться, натисніть «Відновити покупку».',
+    fa: 'ممکن است پرداخت دریافت شده باشد. Pro به‌زودی فعال می‌شود. اگر نشد، روی «بازیابی خرید» بزنید.',
+  );
+
+  /// For a restore the store could not check. Nothing was just paid, so
+  /// it promises nothing and only asks to try again.
+  String get restoreUnconfirmed => _value(
+    en: 'Your purchases could not be checked right now. Tap Restore purchase again later.',
+    es: 'No se pudieron comprobar tus compras en este momento. Toca Restaurar compra de nuevo más tarde.',
+    fr: "Vos achats n'ont pas pu être vérifiés pour le moment. Touchez de nouveau Restaurer l'achat plus tard.",
+    ru: 'Сейчас не удалось проверить ваши покупки. Нажмите «Восстановить покупку» ещё раз позже.',
+    uk: 'Зараз не вдалося перевірити ваші покупки. Натисніть «Відновити покупку» ще раз пізніше.',
+    fa: 'اکنون بررسی خریدهای شما ممکن نشد. بعداً دوباره روی «بازیابی خرید» بزنید.',
   );
 
   String get purchaseNotAllowed => _value(
@@ -3422,6 +3482,18 @@ class AppStrings {
     ru: 'Будут удалены ваш аккаунт, резервная копия в облаке и все поездки, расходы и записи о топливе на этом устройстве. Действие нельзя отменить.',
     uk: 'Буде видалено ваш акаунт, резервну копію в хмарі та всі поїздки, витрати й записи про пальне на цьому пристрої. Дію неможливо скасувати.',
     fa: 'با این کار حساب شما، نسخه پشتیبان ابری و همه سفرها، هزینه‌ها و سوخت ذخیره‌شده روی این دستگاه حذف می‌شود. این عمل قابل بازگشت نیست.',
+  );
+
+  /// Added to [deleteAccountConfirmBody] while [store] is set to charge
+  /// this account again. Also shown during a free trial, before the first
+  /// charge, so it must not say that charging "continues".
+  String deleteAccountKeepsSubscription(String store) => _value(
+    en: 'Deleting the account does not cancel your subscription. $store will still charge you until you cancel it there.',
+    es: 'Eliminar la cuenta no cancela tu suscripción. $store la cobrará igualmente hasta que la canceles allí.',
+    fr: "Supprimer le compte n'annule pas votre abonnement. $store le facturera quand même jusqu'à ce que vous l'annuliez là-bas.",
+    ru: 'Удаление аккаунта не отменяет подписку. $store всё равно будет списывать оплату, пока вы не отмените её там.',
+    uk: 'Видалення акаунта не скасовує підписку. $store все одно списуватиме оплату, доки ви не скасуєте її там.',
+    fa: 'حذف حساب کاربری، اشتراک شما را لغو نمی‌کند. تا زمانی که اشتراک را در $store لغو نکنید، هزینه آن دریافت خواهد شد.',
   );
 
   String get deleteAccountCta => _value(

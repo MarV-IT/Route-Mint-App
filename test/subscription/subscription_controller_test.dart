@@ -14,6 +14,50 @@ import 'fakes.dart';
 
 const _offline = PurchaseFailure(PurchaseFailureKind.network, 'offline');
 
+/// Timers started inside [run], held back so a test decides when each one
+/// goes off and can see which are still waiting.
+class _HeldTimers {
+  final waiting = <_HeldTimer>[];
+
+  T run<T>(T Function() body) => runZoned(
+    body,
+    zoneSpecification: ZoneSpecification(
+      createTimer: (self, parent, zone, duration, callback) {
+        // Plain "next turn" timers are not what these tests are about.
+        if (duration == Duration.zero) {
+          return parent.createTimer(zone, duration, callback);
+        }
+        final timer = _HeldTimer(duration, callback, waiting);
+        waiting.add(timer);
+        return timer;
+      },
+    ),
+  );
+}
+
+class _HeldTimer implements Timer {
+  _HeldTimer(this.duration, this._callback, this._waiting);
+
+  final Duration duration;
+  final void Function() _callback;
+  final List<_HeldTimer> _waiting;
+
+  /// Goes off now, as it would once [duration] has passed.
+  void fire() {
+    _waiting.remove(this);
+    _callback();
+  }
+
+  @override
+  void cancel() => _waiting.remove(this);
+
+  @override
+  bool get isActive => _waiting.contains(this);
+
+  @override
+  int get tick => 0;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late FakeGateway gateway;
@@ -21,9 +65,22 @@ void main() {
   late SubscriptionController controller;
   var notifications = 0;
 
-  SubscriptionController newController([FakeGateway? store]) =>
-      SubscriptionController(gateway: store ?? gateway, clock: () => now)
-        ..addListener(() => notifications++);
+  /// Retries are off unless a test is about them: a timer left waiting
+  /// must not reach into the next test.
+  SubscriptionController newController([
+    FakeGateway? store,
+    List<Duration> retryDelays = const [],
+  ]) => SubscriptionController(
+    gateway: store ?? gateway,
+    clock: () => now,
+    refreshRetryDelays: retryDelays,
+  )..addListener(() => notifications++);
+
+  int stateReads([FakeGateway? store]) =>
+      (store ?? gateway).calls.where((call) => call == 'state').length;
+
+  /// Reads that went to the store's server, past what the SDK remembers.
+  int confirmReads() => gateway.calls.where((call) => call == 'confirm').length;
 
   /// Makes [uid] the app's active account, as signing in does.
   Future<AccountDataScope> account(String? uid) async {
@@ -215,6 +272,438 @@ void main() {
 
       expect(controller.state, renewed);
       expect(await savedFor('A'), renewed);
+    });
+  });
+
+  group('when the store cannot be asked', () {
+    const delays = SubscriptionController.defaultRefreshRetryDelays;
+    late _HeldTimers timers;
+
+    setUp(() {
+      timers = _HeldTimers();
+      // Retries as the app has them.
+      controller.dispose();
+      controller = newController(gateway, delays);
+    });
+
+    /// Attaches and waits for the store calls; a retry stays held.
+    Future<void> attachHeld(SubscriptionController target, String? uid) async {
+      final scope = await account(uid);
+      await timers.run(() => target.attach(scope));
+      await pumpEventQueue();
+    }
+
+    /// Lets the waiting retry go off and waits for its store calls.
+    Future<void> fireRetry() async {
+      timers.waiting.single.fire();
+      await pumpEventQueue();
+    }
+
+    List<Duration> waits() => [
+      for (final timer in timers.waiting) timer.duration,
+    ];
+
+    test('asks again after 10, 30 and 90 seconds, then leaves it until the '
+        'app is opened again', () async {
+      gateway.stateFailure = _offline;
+      await attachHeld(controller, 'A');
+      expect(waits(), [const Duration(seconds: 10)]);
+
+      await fireRetry();
+      expect(waits(), [const Duration(seconds: 30)]);
+      await fireRetry();
+      expect(waits(), [const Duration(seconds: 90)]);
+      await fireRetry();
+      expect(waits(), isEmpty);
+      expect(stateReads(), 4);
+
+      // Coming back to the app starts over.
+      await timers.run(controller.refresh);
+      expect(waits(), [const Duration(seconds: 10)]);
+    });
+
+    test('stops as soon as the store answers', () async {
+      gateway
+        ..byUser['A'] = activeAnnual
+        ..stateFailure = _offline;
+      await attachHeld(controller, 'A');
+      await fireRetry();
+      expect(controller.isPremium, isFalse);
+      expect(waits(), hasLength(1));
+
+      // Back online.
+      gateway.stateFailure = null;
+      await fireRetry();
+
+      expect(controller.isPremium, isTrue);
+      expect(await savedFor('A'), activeAnnual);
+      expect(waits(), isEmpty);
+      expect(stateReads(), 3);
+    });
+
+    test('an answer that comes another way calls the retry off', () async {
+      gateway.stateFailure = _offline;
+      await attachHeld(controller, 'A');
+      expect(waits(), hasLength(1));
+
+      gateway.stateFailure = null;
+      await timers.run(controller.refresh);
+      expect(waits(), isEmpty);
+
+      // The result of a purchase is the store's answer too.
+      gateway.stateFailure = _offline;
+      await timers.run(controller.refresh);
+      expect(waits(), hasLength(1));
+      await timers.run(() => controller.purchase(annualPlan));
+      expect(waits(), isEmpty);
+    });
+
+    test('an offline start connects by itself once the store is in '
+        'reach', () async {
+      gateway
+        ..byUser['A'] = activeAnnual
+        ..connectFailure = _offline;
+      await attachHeld(controller, 'A');
+      expect(gateway.calls, ['start:A']);
+      expect(waits(), [const Duration(seconds: 10)]);
+
+      gateway.connectFailure = null;
+      await fireRetry();
+
+      expect(gateway.calls, ['start:A', 'start:A', 'state']);
+      expect(controller.isPremium, isTrue);
+      expect(waits(), isEmpty);
+    });
+
+    test('a retry does not follow the customer to another account', () async {
+      gateway
+        ..byUser['A'] = activeAnnual
+        ..connectFailure = _offline;
+      await attachHeld(controller, 'A');
+      final forA = timers.waiting.single;
+
+      // B signs in; the store has not answered for B yet.
+      gateway
+        ..connectFailure = null
+        ..connectGate = Completer<void>();
+      await attachHeld(controller, 'B');
+      expect(forA.isActive, isFalse);
+      expect(waits(), isEmpty);
+
+      // Even one that had already gone off asks nothing for A.
+      forA.fire();
+      gateway.connectGate!.complete();
+      await pumpEventQueue();
+      expect(gateway.calls, ['start:A', 'start:B', 'state']);
+      expect(gateway.user, 'B');
+      expect(controller.isPremium, isFalse);
+    });
+
+    test('disposing leaves no timer waiting', () async {
+      final store = FakeGateway()..stateFailure = _offline;
+      addTearDown(store.close);
+      final closing = newController(store, delays);
+      await attachHeld(closing, 'A');
+      final retry = timers.waiting.single;
+
+      closing.dispose();
+      expect(timers.waiting, isEmpty);
+
+      // Even one that had already gone off asks nothing.
+      retry.fire();
+      await pumpEventQueue();
+      expect(stateReads(store), 1);
+    });
+
+    test('a refresh that fails after disposal starts no timer', () async {
+      final store = FakeGateway()
+        ..stateFailure = _offline
+        ..stateGate = Completer<void>();
+      addTearDown(store.close);
+      final closing = newController(store, delays);
+      await attachHeld(closing, 'A');
+      expect(store.calls.last, 'state');
+
+      closing.dispose();
+      store.stateGate!.complete();
+      await pumpEventQueue();
+      expect(timers.waiting, isEmpty);
+    });
+
+    test('waits as long as it is told to', () async {
+      controller.dispose();
+      controller = newController(gateway, const [Duration(seconds: 1)]);
+      gateway.stateFailure = _offline;
+      await attachHeld(controller, 'A');
+      expect(waits(), [const Duration(seconds: 1)]);
+
+      await fireRetry();
+      expect(waits(), isEmpty);
+      expect(stateReads(), 2);
+    });
+
+    test('a purchase the store could not confirm is looked up again the '
+        'same way', () async {
+      await attachHeld(controller, 'A');
+      gateway
+        ..purchaseFailure = const PurchaseFailure(
+          PurchaseFailureKind.unconfirmed,
+        )
+        ..cached = SubscriptionState.none
+        ..stateFailure = _offline;
+      await expectLater(
+        timers.run(() => controller.purchase(annualPlan)),
+        throwsA(isA<PurchaseFailure>()),
+      );
+      await pumpEventQueue();
+      expect(waits(), [const Duration(seconds: 10)]);
+
+      // Confirmed in the meantime.
+      gateway
+        ..byUser['A'] = activeAnnual
+        ..stateFailure = null;
+      await fireRetry();
+      expect(controller.isPremium, isTrue);
+      expect(waits(), isEmpty);
+      // Both looks went to the store's server.
+      expect(confirmReads(), 2);
+    });
+
+    group('or has not confirmed a payment yet', () {
+      const unconfirmed = PurchaseFailure(PurchaseFailureKind.unconfirmed);
+
+      /// A purchase the store may have taken, while the store SDK still
+      /// remembers the customer without Pro.
+      Future<void> buyUnconfirmed() async {
+        await attachHeld(controller, 'A');
+        gateway
+          ..cached = SubscriptionState.none
+          ..purchaseFailure = unconfirmed;
+        await expectLater(
+          timers.run(() => controller.purchase(annualPlan)),
+          throwsA(same(unconfirmed)),
+        );
+        await pumpEventQueue();
+      }
+
+      test('its server is asked again after 10, 30 and 90 seconds, then '
+          'left alone', () async {
+        await buyUnconfirmed();
+        expect(confirmReads(), 1);
+        expect(waits(), [const Duration(seconds: 10)]);
+
+        await fireRetry();
+        expect(waits(), [const Duration(seconds: 30)]);
+        await fireRetry();
+        expect(waits(), [const Duration(seconds: 90)]);
+        await fireRetry();
+        expect(waits(), isEmpty);
+        expect(confirmReads(), 4);
+        expect(controller.isPremium, isFalse);
+
+        // From here on a return to the app is an ordinary look again.
+        final reads = stateReads();
+        await timers.run(controller.refresh);
+        expect(stateReads(), reads + 1);
+        expect(confirmReads(), 4);
+        expect(waits(), isEmpty);
+      });
+
+      test('Pro turns on with the attempt that finds the payment', () async {
+        await buyUnconfirmed();
+        expect(controller.isPremium, isFalse);
+
+        // The payment reaches the store's server a little later.
+        gateway.byUser['A'] = activeAnnual;
+        await fireRetry();
+
+        expect(controller.isPremium, isTrue);
+        expect(await savedFor('A'), activeAnnual);
+        expect(confirmReads(), 2);
+        expect(waits(), isEmpty);
+      });
+
+      test('coming back from the payment sheet does not use up an '
+          'attempt', () async {
+        await attachHeld(controller, 'A');
+        gateway
+          ..cached = SubscriptionState.none
+          ..purchaseFailure = unconfirmed
+          ..purchaseGate = Completer<void>();
+        final rejected = expectLater(
+          timers.run(() => controller.purchase(annualPlan)),
+          throwsA(same(unconfirmed)),
+        );
+        await pumpEventQueue();
+
+        // The app is in front again before the store has answered.
+        final refreshed = timers.run(controller.refresh);
+        gateway.purchaseGate!.complete();
+        await rejected;
+        await refreshed;
+        await pumpEventQueue();
+
+        expect(confirmReads(), 1);
+        expect(waits(), [const Duration(seconds: 10)]);
+      });
+
+      test('a look in between is an ordinary one and leaves the next attempt '
+          'waiting', () async {
+        await buyUnconfirmed();
+        final reads = stateReads();
+
+        await timers.run(controller.refresh);
+
+        expect(stateReads(), reads + 1);
+        expect(confirmReads(), 1);
+        expect(waits(), [const Duration(seconds: 10)]);
+      });
+
+      test('an attempt that cannot reach the store is not counted', () async {
+        await buyUnconfirmed();
+        gateway.stateFailure = _offline;
+        await fireRetry();
+        expect(waits(), [const Duration(seconds: 30)]);
+
+        gateway
+          ..stateFailure = null
+          ..byUser['A'] = activeAnnual;
+        await fireRetry();
+        expect(controller.isPremium, isTrue);
+        expect(confirmReads(), 3);
+        expect(waits(), isEmpty);
+      });
+
+      test('a read that reports an update of its own starts no loop', () async {
+        gateway.emitOnStateRead = true;
+        await buyUnconfirmed();
+        final reads = stateReads();
+
+        await fireRetry();
+
+        expect(confirmReads(), 2);
+        // The update is read once, from what the SDK now remembers.
+        expect(stateReads(), reads + 1);
+        expect(waits(), [const Duration(seconds: 30)]);
+      });
+
+      test('an ordinary retry that was waiting does not hold the first look '
+          'up', () async {
+        gateway.stateFailure = _offline;
+        await attachHeld(controller, 'A');
+        expect(waits(), [const Duration(seconds: 10)]);
+
+        // Back in reach; the payment is taken but not confirmed.
+        gateway
+          ..stateFailure = null
+          ..byUser['A'] = activeAnnual
+          ..cached = SubscriptionState.none
+          ..purchaseFailure = unconfirmed;
+        await expectLater(
+          timers.run(() => controller.purchase(annualPlan)),
+          throwsA(same(unconfirmed)),
+        );
+        await pumpEventQueue();
+
+        expect(controller.isPremium, isTrue);
+        expect(confirmReads(), 1);
+        expect(waits(), isEmpty);
+      });
+
+      test('the next account is asked nothing about it', () async {
+        await buyUnconfirmed();
+        final forA = timers.waiting.single;
+
+        await attachHeld(controller, 'B');
+
+        expect(forA.isActive, isFalse);
+        expect(waits(), isEmpty);
+        expect(gateway.calls.skipWhile((call) => call != 'switch:B'), [
+          'switch:B',
+          'state',
+        ]);
+      });
+    });
+  });
+
+  group('a store update in the middle of a store call', () {
+    test('is read once the call is over, and only once', () async {
+      await attach(controller, 'A');
+      gateway
+        ..purchaseGate = Completer<void>()
+        ..purchaseFailure = const PurchaseFailure(
+          PurchaseFailureKind.cancelled,
+        );
+      final rejected = expectLater(
+        controller.purchase(annualPlan),
+        throwsA(isA<PurchaseFailure>()),
+      );
+      await pumpEventQueue();
+      final reads = stateReads();
+
+      // Bought on another device while the payment sheet is open here.
+      gateway
+        ..push(activeAnnual)
+        ..push(activeAnnual);
+      await pumpEventQueue();
+      expect(stateReads(), reads, reason: 'one store call at a time');
+      expect(controller.isPremium, isFalse);
+
+      // The sheet is closed without buying. Reading the store reports an
+      // update of its own, which must not start another read.
+      gateway.emitOnStateRead = true;
+      gateway.purchaseGate!.complete();
+      await rejected;
+      await pumpEventQueue();
+
+      expect(controller.isPremium, isTrue);
+      expect(await savedFor('A'), activeAnnual);
+      expect(stateReads(), reads + 1);
+    });
+
+    test('is read again when it arrives while the store is being '
+        'asked', () async {
+      await attach(controller, 'A');
+      gateway.stateGate = Completer<void>();
+      final refresh = controller.refresh();
+      await pumpEventQueue();
+      final reads = stateReads();
+
+      // The answer on its way is already out of date.
+      gateway
+        ..push(activeAnnual)
+        ..emitOnStateRead = true;
+      gateway.stateGate!.complete();
+      await refresh;
+      await pumpEventQueue();
+
+      expect(controller.isPremium, isTrue);
+      expect(stateReads(), reads + 1, reason: 'one more read and no loop');
+    });
+
+    test('is not carried over to the account that signs in next', () async {
+      await attach(controller, 'A');
+      gateway.purchaseGate = Completer<void>();
+      final rejected = expectLater(
+        controller.purchase(annualPlan),
+        throwsA(isA<PurchaseFailure>()),
+      );
+      await pumpEventQueue();
+      gateway.pushStale(activeAnnual);
+
+      await controller.attach(await account('B'));
+      gateway.purchaseGate!.complete();
+      await rejected;
+      await pumpEventQueue();
+
+      expect(gateway.user, 'B');
+      expect(controller.isPremium, isFalse);
+      expect((await savedFor('B')).entitled, isFalse);
+      // B is read once, for itself: the update went with A.
+      expect(gateway.calls.skipWhile((call) => call != 'switch:B'), [
+        'switch:B',
+        'state',
+      ]);
     });
   });
 
@@ -462,6 +951,110 @@ void main() {
     test('says so when there is nothing to restore', () async {
       await attach(controller, 'A');
       expect(await controller.restore(), isFalse);
+      expect(controller.isPremium, isFalse);
+    });
+  });
+
+  group('a payment the store could not confirm', () {
+    const unconfirmed = PurchaseFailure(PurchaseFailureKind.unconfirmed);
+
+    for (final restoring in [false, true]) {
+      test('${restoring ? 'restore' : 'purchase'}: the caller hears of it at '
+          'once and Pro turns on by itself', () async {
+        await attach(controller, 'A');
+        if (restoring) {
+          gateway.restoreFailure = unconfirmed;
+        } else {
+          gateway.purchaseFailure = unconfirmed;
+        }
+        // The store has the payment; only confirming it failed, and the
+        // store SDK still remembers the customer without Pro.
+        gateway
+          ..byUser['A'] = activeAnnual
+          ..cached = SubscriptionState.none
+          ..stateGate = Completer<void>();
+        final reads = stateReads();
+
+        // The failure arrives unchanged while the store is still being asked.
+        await expectLater(
+          restoring ? controller.restore() : controller.purchase(annualPlan),
+          throwsA(same(unconfirmed)),
+        );
+        await pumpEventQueue();
+        expect(confirmReads(), 1);
+        expect(controller.isPremium, isFalse);
+
+        gateway.stateGate!.complete();
+        await pumpEventQueue();
+        expect(controller.isPremium, isTrue);
+        expect(await savedFor('A'), activeAnnual);
+        // Asked once, and not from what the SDK remembered.
+        expect(confirmReads(), 1);
+        expect(stateReads(), reads);
+      });
+    }
+
+    test('an ordinary look would not have found it', () async {
+      await attach(controller, 'A');
+      gateway
+        ..byUser['A'] = activeAnnual
+        ..cached = SubscriptionState.none;
+
+      // Coming back to the app reads what the store SDK remembers.
+      await controller.refresh();
+      expect(controller.isPremium, isFalse);
+
+      gateway.purchaseFailure = unconfirmed;
+      await expectLater(
+        controller.purchase(annualPlan),
+        throwsA(same(unconfirmed)),
+      );
+      await pumpEventQueue();
+      expect(controller.isPremium, isTrue);
+    });
+
+    test('no other failure asks the store again', () async {
+      await attach(controller, 'A');
+      final reads = stateReads();
+      for (final kind in PurchaseFailureKind.values) {
+        if (kind == PurchaseFailureKind.unconfirmed) continue;
+        gateway
+          ..purchaseFailure = PurchaseFailure(kind)
+          ..restoreFailure = PurchaseFailure(kind);
+        await expectLater(
+          controller.purchase(annualPlan),
+          throwsA(isA<PurchaseFailure>()),
+        );
+        await expectLater(
+          controller.restore(),
+          throwsA(isA<PurchaseFailure>()),
+        );
+      }
+      await pumpEventQueue();
+      expect(stateReads(), reads);
+      expect(confirmReads(), 0);
+    });
+
+    test('is not looked up for the account that signs in next', () async {
+      await attach(controller, 'A');
+      gateway
+        ..purchaseFailure = unconfirmed
+        ..purchaseGate = Completer<void>();
+      final rejected = expectLater(
+        controller.purchase(annualPlan),
+        throwsA(isA<PurchaseFailure>()),
+      );
+      await pumpEventQueue();
+
+      await controller.attach(await account('B'));
+      gateway.purchaseGate!.complete();
+      await rejected;
+      await pumpEventQueue();
+
+      expect(gateway.calls.skipWhile((call) => call != 'switch:B'), [
+        'switch:B',
+        'state',
+      ]);
       expect(controller.isPremium, isFalse);
     });
   });
