@@ -2,12 +2,13 @@
 
 Flutter application for recording trips, mileage, fuel and expenses, with PDF/CSV reports and Firebase account backup.
 
-The main line includes the Android-tested 1.0.3 app, native rating prompts and
-RevenueCat Pro subscriptions. Build 13 removes the temporary Tester Pro bypass;
-automatic trip detection is controlled from Home. Real store payments still
-require platform keys; while they are empty (build 14 onwards) every Pro
-feature is open to everyone and the Pro screen says so. For the current Test
-Store APK and build instructions, see [SUBSCRIPTIONS.md](SUBSCRIPTIONS.md).
+The main line is 1.0.4 (build 15), with native rating prompts and RevenueCat
+Pro subscriptions. Android builds carry the RevenueCat key and sell Pro through
+Google Play: a monthly and a yearly plan, each with a 7-day free trial for new
+subscribers. iOS has no key yet, so every Pro feature stays open to everyone
+there and the Pro screen says so. Automatic trip detection is controlled from
+Home. For store setup, testing and build instructions, see
+[SUBSCRIPTIONS.md](SUBSCRIPTIONS.md).
 
 ## Development
 

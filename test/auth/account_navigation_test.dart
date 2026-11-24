@@ -9,6 +9,8 @@ import 'package:route_mint_app/core/storage/account_data_store.dart';
 import 'package:route_mint_app/features/onboarding/onboarding_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../subscription/fakes.dart';
+
 class _User extends Fake implements User {
   _User(this.uid);
   @override
@@ -48,7 +50,14 @@ void main() {
       addTearDown(auth.controller.close);
       auth.emit('A');
       await tester.runAsync(session.initialize);
-      await tester.pumpWidget(RouteMintApp(accountSession: session));
+      await tester.pumpWidget(
+        RouteMintApp(
+          accountSession: session,
+          // A build without store keys. With a store, accounts are
+          // switched in app_subscription_test.
+          subscription: subscriptionWithoutStore(),
+        ),
+      );
       await tester.pumpAndSettle();
       expect(find.byType(OnboardingScreen), findsOneWidget);
 

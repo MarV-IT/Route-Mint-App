@@ -3,6 +3,8 @@ import 'package:route_mint_app/app/app.dart';
 import 'package:route_mint_app/core/help/help_catalog.dart';
 import 'package:route_mint_app/core/localization/app_strings.dart';
 
+import '../subscription/fakes.dart';
+
 /// Words are tokens with at least one letter or digit, so a standalone dash
 /// or a French « » is not counted.
 int wordCount(String text) => text
@@ -31,10 +33,12 @@ void main() {
     }
   });
 
+  // The catalog holds the Pro text of a build without store keys; the one
+  // for a build that sells Pro has its own test below.
   test('an explanation fits in 60 words, example included', () {
     for (final topic in HelpTopic.values) {
       for (final language in AppLanguage.values) {
-        final entry = helpEntry(topic, language);
+        final entry = helpEntry(topic, language, storeEnabled: false);
         final words = wordCount(entry.body) + wordCount(entry.example ?? '');
         expect(
           words,
@@ -48,7 +52,9 @@ void main() {
   test('an explanation is two to four sentences', () {
     for (final topic in HelpTopic.values) {
       for (final language in AppLanguage.values) {
-        final sentences = sentenceCount(helpEntry(topic, language).body);
+        final sentences = sentenceCount(
+          helpEntry(topic, language, storeEnabled: false).body,
+        );
         expect(
           sentences,
           inInclusiveRange(2, 4),
@@ -59,16 +65,22 @@ void main() {
   });
 
   test('a topic has an example in every language or in none', () {
-    // Keeps translations from drifting apart.
-    for (final topic in HelpTopic.values) {
-      final withExample = AppLanguage.values
-          .where((l) => helpEntry(topic, l).example != null)
-          .length;
-      expect(
-        withExample,
-        anyOf(0, AppLanguage.values.length),
-        reason: topic.id,
-      );
+    // Keeps translations from drifting apart, in both Pro texts.
+    for (final storeEnabled in [false, true]) {
+      for (final topic in HelpTopic.values) {
+        final withExample = AppLanguage.values
+            .where(
+              (l) =>
+                  helpEntry(topic, l, storeEnabled: storeEnabled).example !=
+                  null,
+            )
+            .length;
+        expect(
+          withExample,
+          anyOf(0, AppLanguage.values.length),
+          reason: '${topic.id}, store ${storeEnabled ? 'on' : 'off'}',
+        );
+      }
     }
   });
 
@@ -106,10 +118,20 @@ void main() {
         helpCatalog[HelpTopic.trips]![language]!.body,
       );
     }
-    // A build without store keys keeps the earlier wording by default.
+  });
+
+  test('left to itself, the Pro text follows the app-wide controller', () {
+    // A build without store keys keeps the earlier wording.
+    useAppSubscription(subscriptionWithoutStore());
     expect(
       helpEntry(HelpTopic.premium, AppLanguage.english).body,
       helpCatalog[HelpTopic.premium]![AppLanguage.english]!.body,
+    );
+
+    useAppSubscription(subscriptionWithStore());
+    expect(
+      helpEntry(HelpTopic.premium, AppLanguage.english).body,
+      premiumOnSaleHelp[AppLanguage.english]!.body,
     );
   });
 

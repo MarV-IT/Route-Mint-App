@@ -10,7 +10,7 @@ class SubscriptionConfig {
   ///
   /// While a platform's key is empty, purchases stay switched off there and
   /// every Pro feature is open to everyone.
-  static const androidApiKey = '';
+  static const androidApiKey = 'goog_jftNVQBsdDAiMVpZDoJpwnUcjiO';
   static const iosApiKey = '';
 
   /// Lets one build use another key without editing this file, for example
