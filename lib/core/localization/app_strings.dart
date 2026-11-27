@@ -1277,6 +1277,15 @@ class AppStrings {
     fa: 'این حساب فروشگاه از قبل اشتراک دارد. روی «بازیابی خرید» بزنید.',
   );
 
+  String get proBoughtBeforeSignIn => _value(
+    en: 'Pro bought before you signed in is still with your store account. Tap Restore purchase to bring it to this account.',
+    es: 'El Pro comprado antes de iniciar sesión sigue en tu cuenta de la tienda. Toca Restaurar compra para traerlo a esta cuenta.',
+    fr: "Le Pro acheté avant la connexion est resté sur votre compte de la boutique. Touchez Restaurer l'achat pour l'associer à ce compte.",
+    ru: 'Pro, купленный до входа, остался в аккаунте магазина. Нажмите «Восстановить покупку», чтобы перенести его в этот аккаунт.',
+    uk: 'Pro, куплений до входу, лишився в акаунті магазину. Натисніть «Відновити покупку», щоб перенести його в цей акаунт.',
+    fa: 'Pro که پیش از ورود خریده‌اید هنوز در حساب فروشگاه شماست. برای آوردن آن به این حساب روی «بازیابی خرید» بزنید.',
+  );
+
   String get purchaseRestored => _value(
     en: 'Purchase restored. Pro is on.',
     es: 'Compra restaurada. Pro está activo.',
@@ -4388,13 +4397,14 @@ class AppStrings {
     fa: 'علت احتمالی',
   );
 
+  // Shown on iPhone and Android alike, so it names neither.
   String get likelyCauseGpsGap => _value(
-    en: 'Android likely paused location updates while the screen was off or battery optimization limited the app.',
-    es: 'Probablemente Android pausó la ubicación con la pantalla apagada o la batería limitó la app.',
-    fr: 'Android a probablement mis la localisation en pause écran éteint ou la batterie a limité l’app.',
-    ru: 'Android, вероятно, приостановил геолокацию при выключенном экране или батарея ограничила приложение.',
-    uk: 'Android, ймовірно, призупинив геолокацію при вимкненому екрані або батарея обмежила додаток.',
-    fa: 'احتمالاً Android هنگام خاموش بودن صفحه مکان‌یابی را متوقف کرده یا بهینه‌سازی باتری برنامه را محدود کرده است.',
+    en: 'The system likely paused location updates while the screen was off or battery optimization limited the app.',
+    es: 'Probablemente el sistema pausó la ubicación con la pantalla apagada o la batería limitó la app.',
+    fr: 'Le système a probablement mis la localisation en pause écran éteint ou la batterie a limité l’app.',
+    ru: 'Система, вероятно, приостановила геолокацию при выключенном экране или батарея ограничила приложение.',
+    uk: 'Система, ймовірно, призупинила геолокацію при вимкненому екрані або батарея обмежила додаток.',
+    fa: 'احتمالاً سیستم هنگام خاموش بودن صفحه مکان‌یابی را متوقف کرده یا بهینه‌سازی باتری برنامه را محدود کرده است.',
   );
 
   String get likelyCausePoorAccuracy => _value(

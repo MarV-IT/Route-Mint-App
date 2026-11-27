@@ -867,6 +867,270 @@ void main() {
     });
   });
 
+  group('a guest who bought Pro and then signs in', () {
+    /// Buys as a guest, which is an anonymous customer of the store.
+    Future<void> buyAsGuest() async {
+      await attach(controller, null);
+      await controller.purchase(annualPlan);
+      expect(controller.isPremium, isTrue);
+      expect(controller.purchaseLeftWithGuest, isFalse);
+    }
+
+    test(
+      'keeps Pro when the store joins the purchase to the account',
+      () async {
+        await buyAsGuest();
+        gateway.joinsGuestToAccount = true;
+
+        await attach(controller, 'A');
+
+        expect(controller.isPremium, isTrue);
+        expect(controller.purchaseLeftWithGuest, isFalse);
+      },
+    );
+
+    test('once the store has joined the purchase to the account, Pro that '
+        'ends later is not taken for a purchase left behind', () async {
+      await buyAsGuest();
+      gateway.joinsGuestToAccount = true;
+      await attach(controller, 'A');
+      expect(controller.isPremium, isTrue);
+
+      gateway.push(
+        stateWith(entitled: false, expiresAt: now, willRenew: false),
+      );
+      await pumpEventQueue();
+
+      expect(controller.isPremium, isFalse);
+      expect(controller.purchaseLeftWithGuest, isFalse);
+    });
+
+    test('is pointed to Restore purchase when the store keeps the purchase '
+        'apart from the account, and a restore brings it over', () async {
+      await buyAsGuest();
+      notifications = 0;
+
+      // An account that was signed in before: the store joins nothing to it.
+      await attach(controller, 'A');
+
+      expect(controller.isPremium, isFalse);
+      expect(controller.purchaseLeftWithGuest, isTrue);
+      expect(notifications, greaterThan(0));
+      // An ordinary look at the store changes nothing about that.
+      await controller.refresh();
+      expect(controller.purchaseLeftWithGuest, isTrue);
+
+      gateway.restored = activeAnnual;
+      expect(await controller.restore(), isTrue);
+      expect(controller.isPremium, isTrue);
+      expect(controller.purchaseLeftWithGuest, isFalse);
+    });
+
+    test('is told only once the store has answered for the account', () async {
+      await buyAsGuest();
+      gateway.stateFailure = _offline;
+      await attach(controller, 'A');
+      expect(controller.purchaseLeftWithGuest, isFalse);
+
+      gateway.stateFailure = null;
+      notifications = 0;
+      await controller.refresh();
+      expect(controller.purchaseLeftWithGuest, isTrue);
+      // The store's answer is the same "no Pro" as before it was asked,
+      // so this is the only thing the Pro screen hears of.
+      expect(notifications, 1);
+    });
+
+    test('a restore that finds nothing ends the pointer', () async {
+      await buyAsGuest();
+      await attach(controller, 'A');
+      expect(controller.purchaseLeftWithGuest, isTrue);
+      notifications = 0;
+
+      expect(await controller.restore(), isFalse);
+      expect(controller.purchaseLeftWithGuest, isFalse);
+      expect(notifications, 1);
+    });
+
+    test('the pointer does not follow to another account or back to a '
+        'guest', () async {
+      await buyAsGuest();
+      await attach(controller, 'A');
+      expect(controller.purchaseLeftWithGuest, isTrue);
+
+      await attach(controller, 'B');
+      expect(controller.purchaseLeftWithGuest, isFalse);
+
+      await attach(controller, null);
+      expect(controller.purchaseLeftWithGuest, isFalse);
+    });
+
+    test('activating the same account once more keeps the pointer, before '
+        'and after the store has answered', () async {
+      await buyAsGuest();
+      gateway.stateFailure = _offline;
+      await attach(controller, 'A');
+      // The session is set up again, as after a start that failed.
+      await attach(controller, 'A');
+      expect(controller.purchaseLeftWithGuest, isFalse);
+
+      gateway.stateFailure = null;
+      await controller.refresh();
+      expect(controller.purchaseLeftWithGuest, isTrue);
+
+      // And once more, with nothing new from the store to go by.
+      gateway.stateFailure = _offline;
+      await attach(controller, 'A');
+      expect(controller.purchaseLeftWithGuest, isTrue);
+    });
+
+    test('the pointer is back after the app was closed, and a restore ends '
+        'it for later launches too', () async {
+      await buyAsGuest();
+      await attach(controller, 'A');
+      expect(controller.purchaseLeftWithGuest, isTrue);
+
+      // Next launch, signed in to the same account.
+      final restarted = newController();
+      addTearDown(restarted.dispose);
+      await restarted.attach(await account('A'));
+      // The store's answer for the account decides, as after the sign-in.
+      expect(restarted.purchaseLeftWithGuest, isFalse);
+      await pumpEventQueue();
+      expect(restarted.isPremium, isFalse);
+      expect(restarted.purchaseLeftWithGuest, isTrue);
+
+      expect(await restarted.restore(), isFalse);
+      expect(restarted.purchaseLeftWithGuest, isFalse);
+      final later = newController();
+      addTearDown(later.dispose);
+      await attach(later, 'A');
+      expect(later.purchaseLeftWithGuest, isFalse);
+    });
+
+    test('an app closed before the store has answered for the account '
+        'still shows the pointer at the next launch', () async {
+      await buyAsGuest();
+      gateway.stateFailure = _offline;
+      await attach(controller, 'A');
+      expect(controller.purchaseLeftWithGuest, isFalse);
+
+      gateway.stateFailure = null;
+      final restarted = newController();
+      addTearDown(restarted.dispose);
+      await attach(restarted, 'A');
+      expect(restarted.purchaseLeftWithGuest, isTrue);
+    });
+
+    test('once Pro has arrived for the account, a later launch without Pro '
+        'shows no pointer', () async {
+      await buyAsGuest();
+      await attach(controller, 'A');
+      expect(controller.purchaseLeftWithGuest, isTrue);
+      gateway.byUser['A'] = activeAnnual;
+      await controller.refresh();
+      expect(controller.isPremium, isTrue);
+
+      // That subscription has ended by the next launch.
+      final nextLaunchStore = FakeGateway();
+      final restarted = newController(nextLaunchStore);
+      addTearDown(restarted.dispose);
+      addTearDown(nextLaunchStore.close);
+      await attach(restarted, 'A');
+
+      expect(restarted.isPremium, isFalse);
+      expect(restarted.purchaseLeftWithGuest, isFalse);
+    });
+
+    test(
+      'an account that was left shows no pointer at a later launch',
+      () async {
+        await buyAsGuest();
+        await attach(controller, 'A');
+        expect(controller.purchaseLeftWithGuest, isTrue);
+        await attach(controller, 'B');
+
+        final restarted = newController();
+        addTearDown(restarted.dispose);
+        await attach(restarted, 'A');
+        expect(restarted.purchaseLeftWithGuest, isFalse);
+      },
+    );
+
+    test('what is noted for the pointer is account data: removed with the '
+        'account', () async {
+      expect(
+        accountDataKeys,
+        contains(SubscriptionController.guestPurchaseKey),
+      );
+      await buyAsGuest();
+      await attach(controller, 'A');
+      expect(controller.purchaseLeftWithGuest, isTrue);
+      await (await account('A')).clear();
+
+      final restarted = newController();
+      addTearDown(restarted.dispose);
+      await attach(restarted, 'A');
+      expect(restarted.purchaseLeftWithGuest, isFalse);
+    });
+
+    test('a guest without Pro, or an account that follows another account, '
+        'is told nothing', () async {
+      await attach(controller, null);
+      await attach(controller, 'A');
+      expect(controller.purchaseLeftWithGuest, isFalse);
+
+      gateway.byUser['A'] = activeAnnual;
+      await controller.refresh();
+      expect(controller.isPremium, isTrue);
+      await attach(controller, 'B');
+      expect(controller.isPremium, isFalse);
+      expect(controller.purchaseLeftWithGuest, isFalse);
+    });
+
+    test('nothing saved for the guest is left for the next guest', () async {
+      await buyAsGuest();
+      expect((await savedFor(null)).entitled, isTrue);
+
+      // The store joins the purchase to the new account, and the anonymous
+      // customer is gone with it.
+      gateway.joinsGuestToAccount = true;
+      await attach(controller, 'A');
+      expect(controller.isPremium, isTrue);
+      expect((await savedFor(null)).entitled, isFalse);
+
+      // Signed out again, before the store has answered for the new
+      // anonymous customer: nothing is known, so nothing is unlocked.
+      gateway.connectGate = Completer<void>();
+      await controller.attach(await account(null));
+      expect(controller.isPremium, isFalse);
+
+      gateway.connectGate!.complete();
+      await pumpEventQueue();
+      expect(controller.isPremium, isFalse);
+      // The account keeps what the store confirmed for it.
+      expect(await savedFor('A'), activeAnnual);
+    });
+
+    test('a sign-out never brings back what an earlier guest had '
+        'saved', () async {
+      // Left on the device by an earlier guest session.
+      final guest = await (await account(null)).getPreferences();
+      await guest.setString(
+        SubscriptionController.snapshotKey,
+        jsonEncode(activeAnnual.toJson()),
+      );
+      await attach(controller, 'A');
+
+      gateway.connectGate = Completer<void>();
+      await controller.attach(await account(null));
+      expect(controller.isPremium, isFalse);
+      expect((await savedFor(null)).entitled, isFalse);
+      gateway.connectGate!.complete();
+      await pumpEventQueue();
+    });
+  });
+
   group('buying', () {
     test('Pro is on as soon as the store takes the purchase', () async {
       await attach(controller, 'A');

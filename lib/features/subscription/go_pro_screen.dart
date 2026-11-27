@@ -80,7 +80,14 @@ class _GoProScreenState extends State<GoProScreen> with WidgetsBindingObserver {
 
   void _onSubscriptionChanged() {
     if (!mounted) return;
-    setState(() {});
+    setState(() {
+      // What was on offer before Pro is out of date once Pro is on: the
+      // store gives a free trial once, and the purchase may have used it.
+      if (_subscription.isPremium) {
+        _plans = null;
+        _plansFailed = false;
+      }
+    });
     // Pro ended while this screen was open: offer the plans again.
     if (!_subscription.isPremium && _plans == null && !_plansFailed) {
       _loadPlans();
@@ -94,7 +101,8 @@ class _GoProScreenState extends State<GoProScreen> with WidgetsBindingObserver {
     });
     try {
       final plans = await _subscription.loadPlans();
-      if (!mounted) return;
+      // With Pro on there is nothing to offer, and nothing to keep for later.
+      if (!mounted || _subscription.isPremium) return;
       // Yearly first: it is the better price and the one preselected.
       int rank(SubscriptionPlan plan) =>
           plan.period == PlanPeriod.annual ? 0 : 1;
@@ -314,6 +322,34 @@ class _GoProScreenState extends State<GoProScreen> with WidgetsBindingObserver {
     final selected = _selectedPlan;
 
     return [
+      // Signed in after buying as a guest, and the store kept the purchase
+      // apart from this account: the way back comes before any new offer.
+      if (_subscription.purchaseLeftWithGuest) ...[
+        Card(
+          elevation: 0,
+          color: theme.colorScheme.secondaryContainer,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  s.proBoughtBeforeSignIn,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSecondaryContainer,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                FilledButton(
+                  onPressed: _busy ? null : _restore,
+                  child: Text(s.restorePurchase),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+      ],
       _Intro(strings: s),
       const SizedBox(height: 12),
       _Benefits(strings: s),

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:route_mint_app/app/app.dart';
 import 'package:route_mint_app/core/help/help_catalog.dart';
@@ -85,20 +86,47 @@ void main() {
   });
 
   test('the Pro text for when it is on sale keeps to the same limits', () {
-    for (final language in AppLanguage.values) {
-      final entry = premiumOnSaleHelp[language];
-      expect(entry, isNotNull, reason: '$language missing');
-      final words = wordCount(entry!.body) + wordCount(entry.example ?? '');
-      expect(
-        words,
-        lessThanOrEqualTo(60),
-        reason: '$language has $words words',
-      );
-      expect(
-        sentenceCount(entry.body),
-        inInclusiveRange(2, 4),
-        reason: '$language',
-      );
+    for (final store in ['App Store', 'Google Play']) {
+      for (final language in AppLanguage.values) {
+        final entry = premiumOnSaleHelp(store)[language];
+        expect(entry, isNotNull, reason: '$language missing');
+        final words = wordCount(entry!.body) + wordCount(entry.example ?? '');
+        expect(
+          words,
+          lessThanOrEqualTo(60),
+          reason: '$language, $store: $words words',
+        );
+        expect(
+          sentenceCount(entry.body),
+          inInclusiveRange(2, 4),
+          reason: '$language, $store',
+        );
+      }
+    }
+  });
+
+  group('the Pro text for when it is on sale', () {
+    tearDown(() => debugDefaultTargetPlatformOverride = null);
+
+    // App Review guideline 2.3.10: an iPhone app does not name other mobile
+    // platforms. The paywall terms follow the same rule.
+    for (final (platform, own, other) in [
+      (TargetPlatform.iOS, 'App Store', 'Google Play'),
+      (TargetPlatform.android, 'Google Play', 'App Store'),
+    ]) {
+      test('$platform: names $own and never $other', () {
+        debugDefaultTargetPlatformOverride = platform;
+        for (final language in AppLanguage.values) {
+          final body = helpEntry(
+            HelpTopic.premium,
+            language,
+            storeEnabled: true,
+          ).body;
+          expect(body, contains(own), reason: '$language');
+          expect(body, isNot(contains(other)), reason: '$language');
+          expect(body, isNot(contains(r'$')), reason: '$language');
+        }
+      });
     }
   });
 
@@ -106,7 +134,7 @@ void main() {
     for (final language in AppLanguage.values) {
       expect(
         helpEntry(HelpTopic.premium, language, storeEnabled: true).body,
-        premiumOnSaleHelp[language]!.body,
+        premiumOnSaleHelp('Google Play')[language]!.body,
       );
       expect(
         helpEntry(HelpTopic.premium, language, storeEnabled: false).body,
@@ -131,7 +159,7 @@ void main() {
     useAppSubscription(subscriptionWithStore());
     expect(
       helpEntry(HelpTopic.premium, AppLanguage.english).body,
-      premiumOnSaleHelp[AppLanguage.english]!.body,
+      premiumOnSaleHelp('Google Play')[AppLanguage.english]!.body,
     );
   });
 

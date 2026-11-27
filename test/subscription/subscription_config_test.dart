@@ -42,9 +42,14 @@ void main() {
     });
   }
 
-  test('today Android has a key and iOS has none', () {
-    expect(SubscriptionConfig.androidApiKey, isNotEmpty);
-    expect(SubscriptionConfig.iosApiKey, isEmpty);
+  test('today both stores have a key, each its own', () {
+    expect(SubscriptionConfig.androidApiKey, startsWith('goog_'));
+    expect(SubscriptionConfig.iosApiKey, startsWith('appl_'));
+    expect(
+      SubscriptionConfig.iosApiKey.substring(5),
+      isNot(SubscriptionConfig.androidApiKey.substring(5)),
+      reason: 'one key pasted for both stores',
+    );
   });
 
   test('a test that says nothing about the store cannot follow the keys', () {
@@ -81,23 +86,34 @@ void main() {
       }
     }, skip: skip);
 
-    test('today Android sells Pro and iOS keeps it open to everyone', () {
-      debugDefaultTargetPlatformOverride = TargetPlatform.android;
-      final android = SubscriptionController.fromConfig();
-      addTearDown(android.dispose);
-      expect(android.storeEnabled, isTrue);
-      expect(android.isTestStore, isFalse);
-      // Only the store grants Pro: a saved "pro" counts for nothing.
-      for (final stored in SubscriptionStatus.values) {
-        expect(android.statusFor(stored), SubscriptionStatus.free);
+    test('today both Android and iOS sell Pro', () {
+      for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+        debugDefaultTargetPlatformOverride = platform;
+        expect(SubscriptionConfig.storeEnabled, isTrue, reason: '$platform');
+        expect(SubscriptionConfig.isTestStore, isFalse, reason: '$platform');
+        final controller = SubscriptionController.fromConfig();
+        addTearDown(controller.dispose);
+        expect(controller.storeEnabled, isTrue, reason: '$platform');
+        expect(controller.isTestStore, isFalse, reason: '$platform');
+        // Only the store grants Pro: a saved "pro" counts for nothing.
+        for (final stored in SubscriptionStatus.values) {
+          expect(
+            controller.statusFor(stored),
+            SubscriptionStatus.free,
+            reason: '$platform, stored $stored',
+          );
+        }
       }
+    }, skip: skip);
 
-      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-      final ios = SubscriptionController.fromConfig();
-      addTearDown(ios.dispose);
-      expect(ios.storeEnabled, isFalse);
+    test('a platform without a store keeps Pro open to everyone', () {
+      // The rule the keys switch off: no key, nothing to buy, nothing locked.
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final desktop = SubscriptionController.fromConfig();
+      addTearDown(desktop.dispose);
+      expect(desktop.storeEnabled, isFalse);
       for (final stored in SubscriptionStatus.values) {
-        expect(ios.statusFor(stored), SubscriptionStatus.pro);
+        expect(desktop.statusFor(stored), SubscriptionStatus.pro);
       }
     }, skip: skip);
   });

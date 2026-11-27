@@ -17,6 +17,9 @@ const accountDataKeys = <String>[
   'auto_detection_monitoring',
   // SubscriptionController.snapshotKey: what the store last confirmed.
   'subscription_snapshot',
+  // SubscriptionController.guestPurchaseKey: a guest's purchase may still
+  // be with the store account.
+  'subscription_guest_purchase',
 ];
 
 /// An immutable storage owner. Services retain this scope so an operation

@@ -41,13 +41,15 @@ void main() {
   });
 
   /// Opens the Pro screen for a signed-in account, tall enough that the
-  /// whole paywall is laid out at once.
+  /// whole paywall is laid out at once. [settle] is false for a screen
+  /// that is still waiting for the store when it opens.
   Future<void> open(
     WidgetTester tester, {
     SubscriptionController? controller,
     AppStrings strings = uk,
     Size size = const Size(420, 2600),
     TextScaler textScaler = TextScaler.noScaling,
+    bool settle = true,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -73,7 +75,11 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    if (settle) {
+      await tester.pumpAndSettle();
+    } else {
+      await tester.pump();
+    }
   }
 
   group('before payments are switched on', () {
@@ -653,6 +659,214 @@ void main() {
 
       expect(find.text(uk.proActive), findsNothing);
       expect(find.text(r'$39.99 / рік'), findsOneWidget);
+    });
+
+    testWidgets('when Pro bought on this screen ends with it still open, the '
+        'store is asked again and a used trial is not offered twice', (
+      tester,
+    ) async {
+      await open(tester);
+      await tester.tap(find.text(uk.startFreeTrial));
+      await tester.pumpAndSettle();
+      expect(find.text(uk.proActive), findsOneWidget);
+
+      // The store gives the trial once, and this customer has had it.
+      gateway.offered = const [
+        SubscriptionPlan(
+          id: r'$rc_annual',
+          period: PlanPeriod.annual,
+          priceText: r'$39.99',
+          price: 39.99,
+          currencyCode: 'USD',
+          monthlyPriceText: r'$3.33',
+        ),
+        monthlyPlan,
+      ];
+      await tester.runAsync(() async {
+        gateway.push(
+          stateWith(entitled: false, expiresAt: end, willRenew: false),
+        );
+        await pumpEventQueue();
+      });
+      await tester.pumpAndSettle();
+
+      expect(find.text(uk.proActive), findsNothing);
+      expect(find.text(r'$39.99 / рік'), findsOneWidget);
+      expect(find.text(uk.subscribeNow), findsOneWidget);
+      expect(find.text(uk.startFreeTrial), findsNothing);
+      expect(find.textContaining('Безкоштовний період'), findsNothing);
+      expect(find.textContaining('безкоштовно, потім'), findsNothing);
+      expect(gateway.calls.where((call) => call == 'plans'), hasLength(2));
+    });
+
+    testWidgets('plans that arrive when Pro is already on are not kept for '
+        'the day Pro ends', (tester) async {
+      // Pro is with the account, but the store answers only after the
+      // screen has opened and asked for the plans.
+      gateway.byUser['A'] = stateWith(expiresAt: end);
+      gateway.connectGate = Completer<void>();
+      await open(tester, settle: false);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(gateway.calls, isNot(contains('plans')));
+
+      await tester.runAsync(() async {
+        gateway.connectGate!.complete();
+        await pumpEventQueue();
+      });
+      await tester.pumpAndSettle();
+      expect(find.text(uk.proActive), findsOneWidget);
+      expect(gateway.calls.where((call) => call == 'plans'), hasLength(1));
+
+      // The store gives the trial once, and by now it has been used.
+      gateway.offered = const [
+        SubscriptionPlan(
+          id: r'$rc_annual',
+          period: PlanPeriod.annual,
+          priceText: r'$39.99',
+          price: 39.99,
+          currencyCode: 'USD',
+          monthlyPriceText: r'$3.33',
+        ),
+        monthlyPlan,
+      ];
+      await tester.runAsync(() async {
+        gateway.push(
+          stateWith(entitled: false, expiresAt: end, willRenew: false),
+        );
+        await pumpEventQueue();
+      });
+      await tester.pumpAndSettle();
+
+      expect(find.text(uk.proActive), findsNothing);
+      expect(find.text(uk.subscribeNow), findsOneWidget);
+      expect(find.text(uk.startFreeTrial), findsNothing);
+      expect(gateway.calls.where((call) => call == 'plans'), hasLength(2));
+    });
+  });
+
+  group('Pro bought as a guest before signing in', () {
+    /// Buys as a guest with [controller]; the screen is opened afterwards
+    /// for an account the store keeps that purchase apart from.
+    Future<void> buyAsGuest(SubscriptionController controller) async {
+      await AccountDataStore.activate(null);
+      await controller.attach(AccountDataStore.current);
+      await pumpEventQueue();
+      await controller.purchase(annualPlan);
+    }
+
+    Finder restoreInPointer(AppStrings s) =>
+        find.widgetWithText(FilledButton, s.restorePurchase);
+
+    testWidgets('the paywall says where the purchase is, and Restore '
+        'purchase brings it to the account', (tester) async {
+      await tester.runAsync(() => buyAsGuest(subscription));
+      expect(subscription.isPremium, isTrue);
+
+      await open(tester);
+
+      expect(subscription.isPremium, isFalse);
+      expect(find.text(uk.proBoughtBeforeSignIn), findsOneWidget);
+      // Above everything that invites a new purchase.
+      expect(
+        tester.getTopLeft(find.text(uk.proBoughtBeforeSignIn)).dy,
+        lessThan(tester.getTopLeft(find.text(uk.unlockProTitle)).dy),
+      );
+
+      gateway.restored = activeAnnual;
+      await tester.tap(restoreInPointer(uk));
+      await tester.pumpAndSettle();
+
+      expect(gateway.calls.where((call) => call == 'restore'), hasLength(1));
+      expect(find.text(uk.purchaseRestored), findsOneWidget);
+      expect(find.text(uk.proActive), findsOneWidget);
+      expect(find.text(uk.proBoughtBeforeSignIn), findsNothing);
+    });
+
+    testWidgets('a restore that finds nothing says so and takes the pointer '
+        'away', (tester) async {
+      await tester.runAsync(() => buyAsGuest(subscription));
+      await open(tester);
+
+      await tester.tap(restoreInPointer(uk));
+      await tester.pumpAndSettle();
+
+      expect(find.text(uk.nothingToRestore), findsOneWidget);
+      expect(find.text(uk.proBoughtBeforeSignIn), findsNothing);
+      expect(find.text(uk.startFreeTrial), findsOneWidget);
+    });
+
+    testWidgets('an account that simply has no Pro sees no pointer', (
+      tester,
+    ) async {
+      await open(tester);
+      expect(find.text(uk.proBoughtBeforeSignIn), findsNothing);
+      expect(restoreInPointer(uk), findsNothing);
+    });
+
+    test('in every language the pointer names the Restore purchase '
+        'button', () {
+      for (final language in AppLanguage.values) {
+        final s = AppStrings(language);
+        expect(
+          s.proBoughtBeforeSignIn,
+          contains(s.restorePurchase),
+          reason: '$language',
+        );
+      }
+    });
+
+    testWidgets('the pointer fits 320x568 at 3x text in every language', (
+      tester,
+    ) async {
+      for (final language in AppLanguage.values) {
+        SharedPreferences.setMockInitialValues({});
+        final strings = AppStrings(language);
+        late FakeGateway store;
+        late SubscriptionController controller;
+        await tester.runAsync(() async {
+          store = FakeGateway();
+          controller = SubscriptionController(
+            gateway: store,
+            clock: () => checkedAt,
+            refreshRetryDelays: const [],
+          );
+          await buyAsGuest(controller);
+        });
+        await open(
+          tester,
+          controller: controller,
+          strings: strings,
+          size: const Size(320, 568),
+          textScaler: const TextScaler.linear(3),
+        );
+        expect(tester.takeException(), isNull, reason: '$language');
+        expect(
+          find.text(strings.proBoughtBeforeSignIn),
+          findsOneWidget,
+          reason: '$language',
+        );
+
+        // The button under the text can be reached, and works.
+        final restore = restoreInPointer(strings);
+        await tester.scrollUntilVisible(
+          restore,
+          200,
+          scrollable: find.byType(Scrollable).first,
+          maxScrolls: 200,
+        );
+        await tester.ensureVisible(restore);
+        await tester.pumpAndSettle();
+        store.restored = activeAnnual;
+        await tester.tap(restore);
+        await tester.pumpAndSettle();
+        expect(controller.isPremium, isTrue, reason: '$language');
+        expect(tester.takeException(), isNull, reason: '$language');
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        controller.dispose();
+        await store.close();
+        AccountDataStore.resetForTesting();
+      }
     });
   });
 

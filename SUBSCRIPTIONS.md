@@ -1,6 +1,12 @@
 # Підписка MarV Route Pro
 
-Продажі на Android **увімкнені в коді** з версії 1.0.4+15: публічний ключ RevenueCat `goog_…` вписано в `lib/core/subscription/subscription_config.dart`, і в такій збірці Pro дає лише підписка Google Play. Ключ App Store ще порожній, тому на iOS платежі вимкнені, а всі Pro-функції відкриті для всіх: екран Pro показує «Pro зараз безкоштовний». Опублікована у відкритому тестуванні збірка 1.0.3 (14) ключа не має, там Pro теж безкоштовний. Збірку 1.0.4 (15) спершу перевіряють у внутрішньому тестуванні Google Play покупкою акаунта зі списку тестувальників ліцензій; до цього її не можна давати відкритому тестуванню чи в продакшн. Для перевірки без магазину лишається RevenueCat Test Store проєкту **MarV Route** (`d227f0f3`).
+Продажі **увімкнені в коді на обох платформах** у версії 1.0.4+15. Публічні ключі RevenueCat стоять у `lib/core/subscription/subscription_config.dart`: `goog_…` для Android (вписано 2026-11-24) і `appl_…` для iPhone (вписано 2026-11-26). У збірці з ключем Pro дає лише підписка магазину.
+
+- **Android.** Збірку 1.0.4 (15) спершу перевіряють у внутрішньому тестуванні Google Play покупкою акаунта зі списку тестувальників ліцензій. До цього її не можна давати відкритому тестуванню чи в продакшн. Опублікована у відкритому тестуванні збірка 1.0.3 (14) ключа не має, там Pro безкоштовний.
+- **iPhone.** Збірку з ключем `appl_…` **ще жодного разу не запускали на пристрої**: комп'ютер з Windows, де готували код, iOS не збирає. Покупка через StoreKit, перевірка права на пробний період, вікно кодів і посилання на керування підпискою написані, але не перевірені. Доказом буде перша тестова покупка в Sandbox. Кроки є в розділі [Перевірка підписки на iPhone](#перевірка-підписки-на-iphone).
+- **Справжні продажі на iPhone** почнуться лише після схвалення Apple: підписки ще не подано на розгляд. В App Store зараз версія 1.0.0 (збірка 8), завантажена 2026-09-20. Збірка для iPhone з цього коду замикає Pro-функції за підпискою, тож її не можна випускати в App Store, доки підписки не схвалені: купити їх там було б неможливо.
+
+Для перевірки без магазину лишається RevenueCat Test Store проєкту **MarV Route** (`d227f0f3`).
 
 ## Тестовий APK із RevenueCat Test Store (перевірка без магазину)
 
@@ -15,7 +21,7 @@
 
 - На Android: встановити APK поверх попередньої версії, увійти, відкрити Профіль → Pro й обрати тариф. У тестовому вікні перевірити успіх, помилку та скасування; далі перезапуск, відновлення покупки й перехід A → B → A. Тестові підписки поновлюються та закінчуються прискорено.
 - **Тестова підписка сама закінчується, і застосунок повертається на Free. Це поведінка Test Store, а не помилка.** Місячна поновлюється кожні 5 хвилин і зникає приблизно за пів години, річна поновлюється щогодини і зникає приблизно за 5 годин (перевірено в історії покупця в RevenueCat 2026-11-18). У справжніх магазинах підписка поновлюється щомісяця чи щороку, доки користувач її не скасує. Для тривалої перевірки Pro без повторних покупок: RevenueCat → Customers → потрібний акаунт → Entitlements → Grant.
-- На iOS той самий ключ працює через `flutter run --debug --dart-define=REVENUECAT_API_KEY=test_...` на Mac із Xcode. TestFlight потребує справжнього ключа App Store та sandbox-продуктів.
+- На iOS той самий ключ працює через `flutter run --debug --dart-define=REVENUECAT_API_KEY=test_...` на Mac із Xcode. TestFlight потребує справжнього ключа App Store (він уже в коді) та sandbox-продуктів.
 
 ## Запуск за реальні гроші
 
@@ -26,9 +32,9 @@
 - **Промокоди:** офіційні коди магазинів (Google Play promo codes, App Store offer codes).
 - **Платформи:** Android та iOS.
 
-### Стан на 2026-11-23
+### Стан на 2026-11-26
 
-Перевірено в консолях через браузер власника, востаннє ввечері 2026-11-23 після того, як власник завантажив ключі. Ціни в інших валютах магазини перерахували самі.
+Перевірено в консолях через браузер власника. Google Play і RevenueCat: востаннє 2026-11-23 і 24. App Store Connect: 2026-11-26 (версія в продажу, TestFlight, статус і дані обох підписок, назва групи, тестові покупці, App Privacy, угода, сповіщення сервера). Угоду Paid Apps, вступні пропозиції, рівні в групі, пропозицію для кодів і ключ In-App Purchase востаннє дивилися 2026-11-23. У RevenueCat 2026-11-26 дивилися лише рядок про сповіщення Apple. Ціни в інших валютах магазини перерахували самі.
 
 | Крок | Стан |
 | --- | --- |
@@ -40,31 +46,38 @@
 | Google Play: промокоди | акція «Pro 30 days free - launch» (`131843767`): 100 одноразових кодів, 30 днів безкоштовно, діє з 2026-11-25 до 2027-11-23. Файл із кодами власник завантажує сам на сторінці акції |
 | Google Play: тестувальники ліцензій | позначено список `test user` (16 акаунтів): їхні покупки тестові, без списання |
 | App Store Connect: угода Paid Apps, банк, податки | активні (угода до 2027-08-17) |
-| App Store Connect: `marvroute_pro_monthly` (`6835054601`) | 175 країн, 4,99 USD, вступна пропозиція «1 тиждень безкоштовно»; статус Prepare for Submission |
-| App Store Connect: `marvroute_pro_annual` (`6835054859`) | 175 країн, 44,99 USD (1 Year Upfront), вступна пропозиція «1 тиждень безкоштовно»; статус Prepare for Submission |
+| App Store Connect: `marvroute_pro_monthly` (`6835054601`) | 175 країн, 4,99 USD, вступна пропозиція «1 тиждень безкоштовно»; назва й опис English (U.S.) є; знімка екрана й нотаток для перевірки немає; статус Prepare for Submission |
+| App Store Connect: `marvroute_pro_annual` (`6835054859`) | 175 країн, 44,99 USD (1 Year Upfront), вступна пропозиція «1 тиждень безкоштовно»; назва й опис English (U.S.) є; знімка екрана й нотаток для перевірки немає; статус Prepare for Submission |
 | App Store Connect: рівні в групі `22581431` | обидва тарифи на рівні 1 (збережено й перевірено після перезавантаження сторінки) |
+| App Store Connect: назва групи для показу | English (U.S.): «MarV Route Pro» (перевірено 2026-11-26) |
 | App Store Connect: коди пропозицій | пропозиція «Promo 1 month free 2026-11» на місячній підписці створена (1 місяць безкоштовно, нові, чинні й колишні підписники, без вступної пропозиції, далі автопоновлення). **Самі коди Apple дозволяє створити лише після схвалення підписки** і коли застосунок у стані Ready for Distribution |
-| App Store Connect: знімок екрана й нотатки для перевірки, подання | не зроблено; першу підписку подають разом із новою версією застосунку |
+| App Store Connect: знімок екрана й нотатки для перевірки, подання | не зроблено; сторінка підписки каже, що першу підписку подають разом із новою версією застосунку |
+| App Store: версія в продажу | 1.0.0 (8), завантажена 2026-09-20. Вона ж єдина збірка в TestFlight. Груп тестувальників у TestFlight немає |
+| App Store Connect: тестові покупці (Sandbox) | ще не створено |
+| App Store Connect: App Privacy | заявлено Precise Location, Email Address, User ID, Other User Content. Purchases не заявлено |
+| App Store Connect: угода й політика | стандартна угода Apple (Standard License Agreement); поле Privacy Policy URL веде на сторінку конфіденційності сайту |
 | App Store Connect: ключ In-App Purchase | створений власником і завантажений у RevenueCat |
 | RevenueCat: застосунок Google Play (`appd99e1f0754`) | файл доступу Google завантажено, статус **Valid credentials** (читає підписки й базові плани, може перевіряти покупки); продукти мають статус Published |
 | Google Play: сповіщення в реальному часі | увімкнено: тема `projects/marv-512617/topics/Play-Store-Notifications`, RevenueCat отримав тестове сповіщення 2026-11-24 05:41 UTC. Для цього в проєкті Google Cloud `marv-512617` увімкнено Cloud Pub/Sub API, а акаунту `google-play-developer-notifications@system.gserviceaccount.com` надано роль Pub/Sub Publisher на темі |
 | RevenueCat: застосунок App Store (`app74848cff58`) | створений власником, ключ In-App Purchase має статус **Valid credentials**. Ключа App Store Connect API немає, тому статус продуктів «Could not check» (це не заважає покупкам) |
-| App Store: сповіщення сервера | **не підключено**: RevenueCat показує адресу лише після введення пароля акаунта, це крок власника |
+| App Store: сповіщення сервера | підключено власником 2026-11-26: у App Store Connect → App Information → App Store Server Notifications поля Production Server URL і Sandbox Server URL мають однакову адресу RevenueCat. RevenueCat поки показує «No notifications received». Це очікувано до першої покупки, тож доставку ще не доведено |
 | RevenueCat: продукти | Google Play: `marvroute_pro:monthly`, `marvroute_pro:annual`; App Store: `marvroute_pro_monthly`, `marvroute_pro_annual` (усі створені вручну) |
 | RevenueCat: entitlement `marv_route_pro` | прив'язані тестові `monthly`, `yearly`, обидва продукти Google Play і обидва продукти App Store |
 | RevenueCat: offering `default` (поточний) | `$rc_monthly`: тестовий + `marvroute_pro:monthly` + `marvroute_pro_monthly`; `$rc_annual`: тестовий + `marvroute_pro:annual` + `marvroute_pro_annual` |
-| Ключі в коді | `goog_…` вписано 2026-11-24 (версія 1.0.4+15), ключ перевірено запитом до RevenueCat: відповідає й бачить обидва тарифи. `appl_…` порожній до збірки для iPhone |
+| Ключі в коді | `goog_…` вписано 2026-11-24 (версія 1.0.4+15), ключ перевірено запитом до RevenueCat: відповідає й бачить обидва тарифи. `appl_…` вписано 2026-11-26 і того ж дня перевірено таким самим запитом: RevenueCat відповідає й бачить `marvroute_pro_monthly` та `marvroute_pro_annual`, обидва прив'язані до `marv_route_pro`. Запит перевіряє лише ключ і налаштування RevenueCat. Збірку для iPhone з цим ключем на пристрої ще не запускали |
 
 ### Що може зробити лише власник акаунтів
 
 Зроблено власником 2026-11-23: файл доступу Google і ключ Apple In-App Purchase завантажені в RevenueCat, список тестувальників ліцензій позначено.
 
+Зроблено власником 2026-11-26: сповіщення сервера Apple підключено для Production і Sandbox. У вікні App Store Connect є лише поле адреси, версію сповіщень вибирати не треба.
+
 Лишилося:
 
-1. **Сповіщення сервера Apple.** RevenueCat → Apps → MarV Route (App Store) → Apple Server Notification URL → Reveal (потрібен пароль RevenueCat) → скопіювати. App Store Connect → App Information → App Store Server Notifications → Set Up URL для Production і Sandbox → вставити адресу, версія 2.
-2. **Файл із промокодами Google Play:** Монетизація → Промокоди → «Pro 30 days free - launch» → «Завантажити коди».
-3. **Тестова покупка** акаунтом зі списку тестувальників у збірці з ключем `goog_…` у внутрішньому тестуванні (після підготовки збірки).
-4. **RevenueCat:** підтвердити email акаунта, якщо нагадування ще висить.
+1. **Файл із промокодами Google Play:** Монетизація → Промокоди → «Pro 30 days free - launch» → «Завантажити коди».
+2. **Тестова покупка** акаунтом зі списку тестувальників у збірці з ключем `goog_…` у внутрішньому тестуванні (після підготовки збірки).
+3. **RevenueCat:** підтвердити email акаунта, якщо нагадування ще висить.
+4. **iPhone:** тестова покупка в Sandbox, TestFlight для інших людей і підготовка до розгляду Apple. Усі кроки є в розділі [Перевірка підписки на iPhone](#перевірка-підписки-на-iphone). Після першої тестової покупки перевірити в RevenueCat, що напис «No notifications received» зник.
 
 ### Промокоди
 
@@ -73,9 +86,238 @@
   - Одноразові коди активуються в Play Store або за посиланням `https://play.google.com/redeem?code=КОД`. Консоль показує ліміт 10 000 кодів на квартал для підписки.
   - Власний код на багато активацій (від 2 000 до 99 999) вводиться лише на екрані оплати Google Play у застосунку.
   - **Не роздавати коди, доки не вийшла збірка з увімкненими платежами:** у збірці 14 Pro безкоштовний і застосунок магазин не питає, а Google після 30 днів почне списувати гроші.
-- **App Store:** пропозиція для кодів створена на `marvroute_pro_monthly`. Одноразові коди (кількість і строк дії до 6 місяців задаються під час створення) стануть доступні після схвалення підписки. Посилання для активації: `https://apps.apple.com/redeem?ctx=offercodes&id=6803331782&code=КОД`.
-- **У застосунку:** кнопка «Маю промокод» на екрані Pro. На iPhone відкриває системне вікно App Store, на Android передає код у Google Play.
+- **App Store:** пропозиція для кодів створена на `marvroute_pro_monthly`. Одноразові коди (кількість і строк дії до 6 місяців задаються під час створення) стануть доступні після схвалення підписки. За [довідкою Apple](https://developer.apple.com/help/app-store-connect/manage-subscriptions/set-up-subscription-offer-codes) одна партія містить від 500 до 25 000 кодів, а нові коди можуть запрацювати лише за годину. Посилання для активації: `https://apps.apple.com/redeem?ctx=offercodes&id=6803331782&code=КОД`.
+  - Для перевірки в Apple є окремі тестові коди (Sandbox Codes). Чи дасть Apple створити їх до схвалення підписки, не підтверджено. Як їх створити й активувати, написано в розділі [Перевірка підписки на iPhone](#перевірка-підписки-на-iphone).
+- **У застосунку:** кнопка «Маю промокод» на екрані Pro. На Android вона передає код у Google Play. На iPhone вона відкриває системне вікно App Store для кодів.
+  - Справжніх кодів App Store ще немає, тож на iPhone у цьому вікні поки нічого активувати.
+  - RevenueCat [попереджає](https://www.revenuecat.com/docs/subscription-guidance/subscription-offers/ios-subscription-offers), що це вікно Apple нестабільне, особливо в Sandbox і TestFlight, і може не з'явитися, якщо на пристрої ще не відкривали App Store. Застосунок не дізнається, чи вікно показалося. Запасний шлях: посилання для активації вище, а після повернення в застосунок кнопка «Відновити покупку».
 - **Безкоштовний Pro без картки й без строку** для окремих людей: RevenueCat → Customers → Grant entitlement. Коду для цього немає.
+
+## Перевірка підписки на iPhone
+
+Розділ написано для власника, який не є розробником. Назви меню подано англійською, як у документації Apple та в App Store Connect. На iPhone з українським інтерфейсом ті самі пункти перекладені.
+
+Головне:
+
+- **Тестувати можна вже зараз.** Перевірка в Sandbox не потребує подання підписок на розгляд Apple ([Apple TN3186](https://developer.apple.com/documentation/technotes/tn3186-troubleshooting-in-app-purchases-availability-in-the-sandbox)). TestFlight використовує той самий Sandbox ([Apple: TestFlight](https://developer.apple.com/help/app-store-connect/test-a-beta-version/testing-subscriptions-and-in-app-purchases-in-testflight)), і в тестових середовищах Apple гроші не списуються ([Apple: тестові середовища](https://developer.apple.com/documentation/storekit/testing-at-all-stages-of-development-with-xcode-and-the-sandbox)).
+- **Справжня платна підписка можлива лише після схвалення Apple.** Першу підписку подають разом із новою версією застосунку і з її групою ([Apple: подання](https://developer.apple.com/help/app-store-connect/manage-submissions-to-app-review/submit-an-in-app-purchase)). Доти версія з App Store нічого не продасть.
+- **Нічого з цього ще не запускали на пристрої.** Усе нижче зібрано з документації Apple, RevenueCat і Flutter та з читання коду. Перша тестова покупка з частини 1 покаже, чи все налаштовано правильно. Де документація не дає відповіді, так і написано: «не підтверджено».
+
+Що треба мати:
+
+- MacBook з Xcode 26 або новішим: збірки, зібрані старішим Xcode, App Store Connect не приймає ([Apple](https://developer.apple.com/news/upcoming-requirements/)).
+- Flutter 3.47.2, як на комп'ютері з Windows і в CI. Якщо `flutter --version` показує іншу версію, спершу встановити 3.47.2 і лише потім продовжувати. Зі старішим Flutter і Xcode 27 збірка може зупинитися на бібліотеках RevenueCat ([RevenueCat](https://www.revenuecat.com/docs/known-store-issues/xcode-27/cocoapods-deployment-target-error)).
+- CocoaPods, встановлений на MacBook: команда `pod --version` показує номер.
+- iPhone з iOS 16 або новішим і кабель. Про iOS 15 див. пункт про Shared Secret у частині 3.
+- Доступ до App Store Connect з роллю Account Holder, Admin, App Manager або Developer.
+
+### Частина 1. Свій iPhone через MacBook
+
+**А. Перевірити App Store Connect (один раз)**
+
+1. Відкрити **Business**. Угода **Paid Apps**, банківський рахунок і податкові форми мають бути **Active**. Без цього тарифи не завантажаться ([Apple TN3186](https://developer.apple.com/documentation/technotes/tn3186-troubleshooting-in-app-purchases-availability-in-the-sandbox)).
+2. Відкрити **Apps** → MarV Route → **Monetization** → **Subscriptions** → групу підписок. Станом на 2026-11-26 група має назву для показу (Subscription Group Display Name) мовою English (U.S.): `MarV Route Pro`. Для подання така назва потрібна ([RevenueCat](https://www.revenuecat.com/docs/test-and-launch/submitting-ios-subscription-app)). Перевіряти ще раз треба лише після змін.
+3. Станом на 2026-11-26 кожна з двох підписок має ціну, усі країни й локалізацію English (U.S.) з назвою (Display Name) та описом (Description). Для тестів у Sandbox Apple називає такий мінімум: reference name, product ID, локалізована назва й ціна ([Apple: Sandbox](https://developer.apple.com/documentation/storekit/testing-in-app-purchases-with-sandbox)). Перевіряти ще раз треба лише після змін.
+4. Статус **Prepare for Submission** до подання нормальний; станом на 2026-11-26 його мають обидві підписки. Він не показує, чи всі дані заповнені ([Apple: статуси](https://developer.apple.com/help/app-store-connect/reference/in-app-purchases-and-subscriptions/in-app-purchase-statuses)), тому дані з пунктів 2 і 3 дивилися окремо.
+5. Знімок екрана й нотатки для перевірки (Review Information) потрібні для подання. Станом на 2026-11-26 їх немає на жодній підписці. Apple описує їх як дані лише для перевірки. Чи може їх відсутність завадити завантаженню тарифів у Sandbox, не підтверджено. Якщо тарифи не з'являться, додати їх і спробувати знову.
+6. Після будь-якої зміни зачекати до години: стільки зміни можуть іти до Sandbox ([Apple](https://developer.apple.com/help/app-store-connect/manage-in-app-purchases/view-and-edit-in-app-purchase-information)).
+
+**Б. Створити тестового покупця**
+
+1. App Store Connect → **Users and Access** → **Sandbox** → **Test Accounts** → **Add Test Account**. Станом на 2026-11-26 тестових покупців ще немає. Довідка Apple називає цю кнопку «+» або Create Test Accounts ([Apple](https://developer.apple.com/help/app-store-connect/test-in-app-purchases/create-a-sandbox-apple-account)). Заповнити ім'я, прізвище, e-mail, пароль і країну.
+2. E-mail має бути таким, що ніколи не був Apple Account і ним нічого не купували в App Store. Підійде адреса з плюсом на наявній скриньці, якщо пошта таке підтримує: до свого імені перед знаком @ дописати `+sandbox1`.
+3. Пароль записати одразу. Ім'я, e-mail і пароль потім змінити не можна.
+4. Цього покупця не вводити в основні налаштування Apple Account чи iCloud на iPhone. Він потрібен лише у вікні покупки й у меню Developer.
+
+**В. Підготувати MacBook і iPhone**
+
+1. На MacBook відкрити Термінал у теці проєкту й виконати по черзі:
+
+   ```sh
+   git pull
+   flutter --version
+   flutter pub get
+   flutter build ios --debug --config-only --no-codesign
+   open ios/Runner.xcworkspace
+   ```
+
+   `flutter --version` має показати 3.47.2. Четверта команда нічого не збирає: Flutter дописує у проєкт Xcode пакети Swift для бібліотек і сам запускає `pod install` для решти, тому на MacBook має бути встановлений CocoaPods. Першого разу вона може тривати кілька хвилин. Вона друкує попередження про вимкнений підпис коду. Це очікувано: підпис налаштовується в кроці 3. Без цієї команди збірка з Xcode, імовірно, зупиниться на помилці «Module … not found». Це висновок із коду Flutter 3.47.2, на Mac не перевірено.
+2. Коли Xcode відкрито, під'єднати iPhone до MacBook кабелем, розблокувати його й підтвердити довіру до комп'ютера, якщо iPhone запитає. Після цього на iPhone має з'явитися **Settings** → **Privacy & Security** → **Developer Mode**: увімкнути, перезавантажити, після перезавантаження підтвердити й ввести код-пароль. Apple пише, що цей перемикач видно лише тоді, коли пристрій почали спаровувати з Mac або вже спаровували раніше ([Apple](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)). Якщо перемикача немає, відкрити в Xcode вікно пристроїв і вибрати там iPhone. Довідка Apple зве це вікно Device Hub; де воно у вашій версії Xcode, тут не перевіряли (раніше це було **Window** → **Devices and Simulators**).
+3. У Xcode зліва вибрати **Runner**, далі ціль **Runner** → вкладка **Signing & Capabilities**. Позначити **Automatically manage signing** і вибрати свою команду в полі **Team**. Якщо у списку Team немає команди, вибрати там **Add Account…** і увійти у свій Apple Account ([Flutter](https://docs.flutter.dev/deployment/ios)). **Bundle Identifier** має бути `com.marvroute.app`. У репозиторії команди немає, тому без цього кроку збірка зупиниться на підписі.
+4. Там само натиснути **+ Capability** і додати **In-App Purchase** ([RevenueCat](https://www.revenuecat.com/docs/getting-started/installation/ios)). За словами Apple, для явного App ID покупки ввімкнені й так. Чи зламається покупка без цього кроку, не підтверджено, тому краще додати.
+5. Після кроків 1–4 `git status`, імовірно, покаже змінені файли в теці `ios/`: Flutter дописує пакети Swift у `project.pbxproj` і `Runner.xcscheme` (і може доповнити `.gitignore`), Xcode записує команду, а CocoaPods свої налаштування. Це очікувано й не означає поломку. Їх варто закомітити з MacBook, щоб не повторювати налаштування. Ідентифікатор команди не є секретом, але репозиторій публічний, тож це рішення власника.
+6. Угорі вікна Xcode вибрати свій iPhone і натиснути **Run** (кнопка ▶). Унизу Xcode видно журнал. Рядки RevenueCat починаються з `[Purchases]` ([RevenueCat](https://www.revenuecat.com/docs/test-and-launch/debugging)). Ключ `appl_…` уже в коді, додаткових параметрів не треба. Якщо після зупинки в Xcode застосунок не відкривається з домашнього екрана, запустити його знову кнопкою **Run**.
+7. Інший спосіб запуску: `flutter run` у Терміналі. Apple прямо пише про Sandbox лише для збірок, запущених з Xcode ([Apple: Sandbox](https://developer.apple.com/documentation/storekit/testing-in-app-purchases-with-sandbox)). Для `flutter run` це ймовірно так само, але не підтверджено.
+
+**Г. Купити**
+
+1. У застосунку увійти у свій акаунт застосунку. Відкрити **Профіль** → **Підписка** і натиснути рядок плану. Мають з'явитися два тарифи з цінами App Store. Якщо їх немає, див. «Якщо тарифи не завантажились» нижче.
+2. Вибрати тариф і натиснути кнопку покупки. Коли iOS попросить Apple Account, увійти тестовим покупцем. У вікні має бути напис **[Environment: Sandbox]**. Якщо напису немає, покупку скасувати: без нього це справжній магазин ([Apple: Sandbox](https://developer.apple.com/documentation/storekit/testing-in-app-purchases-with-sandbox)).
+3. Гроші не списуються ([Apple](https://developer.apple.com/documentation/storekit/testing-at-all-stages-of-development-with-xcode-and-the-sandbox)). Покупка в Sandbox може тривати 15 секунд і довше, а ціни там часто не такі, як виставлено в App Store Connect ([RevenueCat](https://www.revenuecat.com/docs/test-and-launch/sandbox/apple-app-store)).
+4. Що буде, якщо у вікні покупки тестової збірки ввести звичайний Apple Account, Apple не описує. Для збірки з MacBook користуватися лише тестовим покупцем.
+
+**Ґ. Що перевірити**
+
+- [ ] Pro вмикається одразу. У Профілі видно тариф і дату.
+- [ ] RevenueCat: увімкнути перемикач **Sandbox data**, відкрити **Customers**, знайти свій акаунт. Там є покупка й entitlement `marv_route_pro`.
+- [ ] Пробний тиждень. До першої покупки екран Pro обіцяє безкоштовний тиждень. Після покупки екран показує чинну підписку, а не тарифи. Коли тестова підписка закінчиться (місячна приблизно за годину), тарифи з'являться знову, і безкоштовного тижня не має бути на жодному: обидва тарифи в одній групі.
+- [ ] Кнопку «Відновити покупку» видно лише без Pro: перевірити її до покупки або після закінчення підписки. «Умови використання» й «Політика конфіденційності» є завжди й відкривають сторінки сайту.
+- [ ] Сповіщення сервера Apple. Після першої покупки напис «No notifications received» у RevenueCat (налаштування застосунку App Store) має зникнути.
+- [ ] «?» на екрані Pro не згадує Google Play.
+- [ ] Перевстановлення. Видалити застосунок, встановити знову, увійти в той самий акаунт: Pro є.
+- [ ] Інший акаунт застосунку на тому самому iPhone: «Відновити покупку» переносить Pro до нього, а в першого Pro зникає. Так працює налаштування Transfer у RevenueCat.
+- [ ] Гість. Спершу дочекатися, поки попередня тестова підписка закінчиться, або взяти іншого тестового покупця: що буде, коли гість купує тим самим покупцем під час чинної підписки, не підтверджено. Купити без входу, потім увійти в акаунт, у який уже колись входили. Очікувано Pro вимкнеться, а вгорі екрана Pro з'явиться підказка з кнопкою «Відновити покупку». Закрити застосунок і відкрити знову: підказка має лишитися. Після натискання кнопки Pro повертається. Якщо Pro після входу лишився, магазин сам приєднав покупку, і це теж правильно.
+- [ ] Той самий акаунт на Android показує Pro.
+- [ ] Видалення акаунта з чинною тестовою підпискою: вікно попереджає, що підписку треба скасувати окремо, і дає кнопку керування.
+- [ ] Скасування, поновлення й закінчення (нижче).
+
+**Д. Що в Sandbox нормально**
+
+- Місячна підписка поновлюється кожні 5 хвилин, річна щогодини. Після 12 поновлень автопоновлення вимикається. Тому місячна тестова підписка сама закінчується приблизно за годину, а річна приблизно за 13 годин ([Apple](https://developer.apple.com/help/app-store-connect/test-in-app-purchases/manage-sandbox-apple-account-settings)). Застосунок тоді повертається на Free. Це не помилка.
+- Безкоштовний тиждень, імовірно, триває кілька хвилин: у таблиці Apple тиждень дорівнює 3 хвилинам, але про пробний період там прямо не сказано.
+- Тестова покупка дає справжній Pro акаунту застосунку на всіх пристроях, доки тестова підписка діє ([RevenueCat](https://www.revenuecat.com/docs/projects/sandbox-access)).
+- Сповіщення сервера Apple підключено 2026-11-26. RevenueCat ще показує «No notifications received». Після першої тестової покупки перевірити, що цей напис зник. Якщо ні, покупкам це не заважає, але поновлення й скасування доходитимуть до RevenueCat із затримкою, доки застосунок не відкриють знову ([RevenueCat](https://www.revenuecat.com/docs/platform-resources/server-notifications/apple-server-notifications)).
+
+**Е. Скасувати й повторити**
+
+- **Скасувати.** На iPhone: **Settings** → **Developer** → **Sandbox Apple Account** (унизу) → **Manage** → **Subscriptions** → підписка → **Cancel Subscription** ([Apple](https://developer.apple.com/documentation/storekit/testing-disabling-auto-renew)). Тестовий покупець з'являється в меню Developer після першої спроби покупки. Так на iOS 18 і новішому. На iOS 16 і 17, за RevenueCat, той самий пункт стоїть у **Settings** → **App Store** → **Sandbox Account** ([RevenueCat](https://www.revenuecat.com/docs/test-and-launch/sandbox/apple-app-store)); довідка Apple описує лише новий шлях.
+- Кнопка «Керувати підпискою» в застосунку відкриває сторінку App Store. Чи видно там тестову підписку, не підтверджено. Порожня сторінка там не означає помилку застосунку.
+- **Повторити пробний тиждень.** Там само: **Manage** → **Clear Purchase History**, потім вийти з тестового покупця й увійти знову. Або в App Store Connect: **Users and Access** → **Sandbox** → вибрати покупця → **Clear Purchase History**. Скасувати це не можна ([Apple](https://developer.apple.com/help/app-store-connect/test-in-app-purchases/manage-sandbox-apple-account-settings)), а з великою кількістю покупок воно може тривати довше ніж кілька хвилин ([Apple: Sandbox](https://developer.apple.com/documentation/storekit/testing-in-app-purchases-with-sandbox)).
+- Запис покупця в RevenueCat окремий: очищення історії в Apple його не стирає. Для чистого старту видалити тестового покупця в RevenueCat або створити нового в Sandbox.
+- **Швидкість поновлення** міняється для кожного тестового покупця в App Store Connect або в його налаштуваннях на iPhone ([Apple](https://developer.apple.com/help/app-store-connect/test-in-app-purchases/manage-sandbox-apple-account-settings)).
+- **Збій оплати** (grace period і billing retry з чекліста). На iOS 16 або новішому в налаштуваннях тестового покупця вимкнути **Allow Purchases & Renewals**: поновлення почнуть падати. Увімкнути назад, щоб оплата відновилася. Billing Grace Period для Sandbox вмикається лише в App Store Connect ([Apple](https://developer.apple.com/documentation/storekit/testing-failing-subscription-renewals-and-in-app-purchases)).
+- **Перервана покупка** (необов'язково). App Store Connect → **Users and Access** → **Sandbox** → покупець → **Interrupt Purchases for This Tester**. Покупка спершу не вдається, система показує умови, а після згоди покупка приходить як нова ([Apple](https://developer.apple.com/documentation/storekit/testing-an-interrupted-purchase)).
+- **Ask to Buy** (необов'язково). Лише на iOS 27.2 або новішому: **Settings** → **Developer** → **Sandbox Apple Account** → **Manage** → **Ask to Buy** ([Apple](https://developer.apple.com/documentation/storekit/testing-ask-to-buy-in-the-sandbox-environment)).
+
+**Є. Промокод (необов'язково)**
+
+1. App Store Connect → підписка `marvroute_pro_monthly` → **Offers** → пропозиція «Promo 1 month free 2026-11» → **Sandbox Codes** → **Create Sandbox Codes**. Це одноразові тестові коди, від 10 до 10 000, чинні до шести місяців ([Apple](https://developer.apple.com/help/app-store-connect/manage-subscriptions/set-up-subscription-offer-codes)). Чи дозволить Apple створити їх до схвалення підписки, не підтверджено: це видно з того, чи спрацює кнопка.
+2. Активувати на iPhone з iOS 16.3 або новішим. За відповіддю працівника Apple на [форумі розробників](https://developer.apple.com/forums/thread/818519): увійти тестовим покупцем, відкрити сторінку його налаштувань, **Initiate Transaction** → **Offer Codes**, ввести код.
+3. Відкрити застосунок. Pro має ввімкнутися сам. Якщо ні, натиснути «Відновити покупку».
+4. Кнопку «Маю промокод» у застосунку теж варто натиснути. Вона відкриває системне вікно Apple, яке в Sandbox і TestFlight поводиться нестабільно ([RevenueCat](https://www.revenuecat.com/docs/subscription-guidance/subscription-offers/ios-subscription-offers)). Якщо вікно не з'являється, записати це й передати розробнику: кнопку на iPhone можна сховати до запуску.
+
+### Частина 2. Інші люди через TestFlight
+
+1. **Номер збірки.** Кожне завантаження потребує номера, якого в App Store Connect ще не було ([Flutter](https://docs.flutter.dev/deployment/ios)). У `pubspec.yaml` зараз `1.0.4+15`. Станом на 2026-11-26 в App Store Connect є лише збірка 1.0.0 (8), тож номер 15 вільний. Для кожного наступного завантаження номер треба збільшити. Його можна задати під час збирання, не змінюючи файл: `flutter build ipa --build-number=16`.
+2. **Зібрати.** На MacBook у теці проєкту, після кроків В.1, В.3 і В.4 з частини 1:
+
+   ```sh
+   flutter build ipa
+   ```
+
+   Наприкінці Flutter сам пише, де лежить файл `.ipa`.
+3. **Завантажити.** Перетягнути файл `.ipa` у застосунок **Transporter** від Apple ([Flutter](https://docs.flutter.dev/deployment/ios)). Інший шлях: відкрити архів у Xcode, **Validate App**, далі **Distribute App** → **TestFlight & App Store** або **TestFlight Internal Only** ([Apple: Xcode](https://developer.apple.com/documentation/xcode/distributing-your-app-for-beta-testing-and-releases)). Збірку з другого варіанта можна дати лише внутрішнім групам: зовнішнім тестувальникам і покупцям вона не піде ([Apple](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers)).
+4. **Дочекатися листа** від Apple про те, що збірку оброблено. Flutter пише про пів години; Apple строку не називає ([Apple](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds)). Якщо в листі є зауваження до збірки, переслати його розробнику.
+5. **Питання про шифрування.** App Store Connect → застосунок → **TestFlight**. Якщо біля збірки написано **Missing Compliance**, натиснути **Manage** і відповісти ([Apple](https://developer.apple.com/help/app-store-connect/test-a-beta-version/provide-export-compliance-information-for-beta-builds/)). Питання буде після кожного завантаження, бо в `ios/Runner/Info.plist` немає ключа `ITSAppUsesNonExemptEncryption` ([Apple](https://developer.apple.com/documentation/bundleresources/information-property-list/itsappusesnonexemptencryption)). Відповідь є декларацією власника. Apple пише, що шифрування самої системи, як-от HTTPS, зазвичай належить до винятків ([Apple](https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations)). Якщо власник підтвердить, що іншого шифрування в застосунку немає, розробник додасть цей ключ зі значенням NO, і питання зникне.
+6. **Свої люди (Internal Testing).** Станом на 2026-11-26 груп тестувальників у TestFlight ще немає, першу треба створити. До 100 осіб. Кожен спершу має бути користувачем вашого App Store Connect (**Users and Access**) з роллю Account Holder, Admin, App Manager, Developer або Marketing ([Apple](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers)). У **TestFlight** створити внутрішню групу, додати збірку й людей. Перевірку TestFlight App Review Apple описує лише для зовнішніх груп ([Apple](https://developer.apple.com/help/app-store-connect/test-a-beta-version/invite-external-testers)); для внутрішніх довідка її не згадує.
+7. **Сторонні люди (External Testing).** До 10 000 осіб, запрошення листом або публічним посиланням. Спершу має існувати внутрішня група. Заповнити **Test Information**: опис бета-версії, e-mail для відгуків, дані для перевірки. Створити зовнішню групу й додати збірку. Перша збірка йде на перевірку TestFlight App Review, тестування починається після схвалення ([Apple](https://developer.apple.com/help/app-store-connect/test-a-beta-version/invite-external-testers)). Строку цієї перевірки Apple не називає. Чи дивиться вона на вхід через Google і на Умови сайту, не підтверджено.
+8. Збірка в TestFlight працює до 90 днів від дня завантаження ([Apple](https://testflight.apple.com/)).
+
+Що робить тестувальник:
+
+1. Встановлює безкоштовний застосунок TestFlight і приймає запрошення.
+2. Встановлює MarV Route, входить у свій акаунт застосунку, відкриває **Профіль** → **Підписка**.
+3. Купує Pro своїм звичайним Apple Account: покупки в застосунку з TestFlight записуються на нього, доки на пристрої не ввімкнено тестового покупця ([Apple: Sandbox](https://developer.apple.com/documentation/storekit/testing-in-app-purchases-with-sandbox)). Developer Mode для TestFlight не потрібен ([Apple](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)). Гроші не списуються ([Apple](https://testflight.apple.com/)).
+
+Що сказати тестувальникам:
+
+- Покупка в TestFlight безкоштовна й не переходить у версію з App Store ([Apple](https://testflight.apple.com/)).
+- Будь-яка підписка там поновлюється раз на добу, до 6 разів за тиждень ([Apple: TestFlight](https://developer.apple.com/help/app-store-connect/test-a-beta-version/testing-subscriptions-and-in-app-purchases-in-testflight)). Потім автопоновлення вимикається і Pro зникає. Це нормально.
+- Поки тестова підписка діє, їхній акаунт застосунку має Pro і на Android.
+- Промокоди через TestFlight не перевіряти: чи працюють вони там зі звичайним Apple Account, не підтверджено.
+
+У RevenueCat лишити **Project settings** → **General** → **Sandbox Testing Access** на **Anybody**. Інакше тестова покупка буде записана, але Pro не відкриє ([RevenueCat](https://www.revenuecat.com/docs/projects/sandbox-access)). Перевіряльники Apple теж купують у Sandbox, тож, за нашим висновком, це налаштування не варто міняти й до схвалення.
+
+### Частина 3. Що ще потрібно до справжніх продажів на iPhone
+
+Позначки: **готово** (є в коді або в консолях), **крок власника**, **робота в коді** (для розробника). «Готово» в коді означає перевірку читанням коду й тестами, а не запуском на iPhone.
+
+| Пункт | Стан |
+| --- | --- |
+| Ключ `appl_…` у коді, продукти й offering у RevenueCat | готово |
+| Екран Pro: назва й тривалість плану, найбільшим шрифтом повна ціна з періодом, умови поновлення, пробний період із ціною після нього, «Відновити покупку», «Умови використання», «Політика конфіденційності» | готово, на iPhone не бачили |
+| Покупка без акаунта; видалення акаунта попереджає про чинну підписку | готово, на iPhone не бачили |
+| Тестова покупка в Sandbox на тій самій збірці | **крок власника** (частина 1) |
+| Локалізації обох підписок | готово: станом на 2026-11-26 кожна має назву й опис English (U.S.), ціну й усі країни |
+| Назва групи підписок для показу | готово: станом на 2026-11-26 є English (U.S.) «MarV Route Pro» |
+| Знімок екрана й нотатки на кожній підписці | **крок власника**; станом на 2026-11-26 їх немає |
+| Вхід: правило 4.8 | **робота в коді** після рішення власника |
+| Сайт: Умови й Політика конфіденційності | **крок власника**: опублікувати підготовлені правки |
+| Посилання на Умови й Політику в описі App Store | **крок власника** |
+| App Privacy: Purchases | **крок власника**; станом на 2026-11-26 не заявлено |
+| Демо-акаунт і нотатки до версії | **крок власника** |
+| Нова версія iOS і подання одним пакетом | **крок власника** разом із розробником |
+| Напис «Тестова збірка» у Профілі, позначки Pro в текстах | **робота в коді** |
+| App-Specific Shared Secret або мінімальна iOS 16 | **крок власника** або **робота в коді** |
+| Сповіщення сервера Apple | готово (2026-11-26); доставку перевірити після першої покупки |
+
+Подробиці до кожного пункту:
+
+1. **Спершу Sandbox.** Apple перевіряє покупки в тому самому Sandbox, і для цього підписки не мають бути схвалені заздалегідь ([Apple](https://developer.apple.com/help/app-review/before-submitting-for-review/configure-in-app-purchases)). Якщо тестова покупка працює у власника на цій збірці, вона має працювати й у перевіряльника.
+2. **Знімок екрана й нотатки на підписках.** Під час тесту зробити знімок екрана Pro з обома тарифами й цінами. В App Store Connect відкрити кожну підписку → **Review Information**, завантажити знімок і написати англійською коротку нотатку. Наприклад:
+
+   ```text
+   Paywall: Profile tab > Subscription. Auto-renewable subscription that unlocks
+   MarV Route Pro (PDF/CSV export, cloud backup, automatic trip detection).
+   1-week free trial for new subscribers.
+   ```
+
+   Apple описує знімок як дані для перевірки, які в App Store не показуються ([Apple](https://developer.apple.com/help/app-store-connect/reference/in-app-purchases-and-subscriptions/in-app-purchase-information/)). RevenueCat пише, що без знімка підписку не вдасться подати ([RevenueCat](https://www.revenuecat.com/docs/getting-started/entitlements/ios-products)).
+3. **Вхід (правило 4.8).** Екран входу на iPhone показує «Продовжити з Google». Apple вимагає поруч із таким входом рівноцінний спосіб, який обмежує дані іменем та e-mail, дає сховати e-mail і не збирає дані для реклами без згоди ([App Review Guidelines, 4.8](https://developer.apple.com/app-store/review/guidelines/)). Чи рахується власний вхід за e-mail і паролем, текст Apple не каже. На форумі Apple є відмова застосунку з подібним набором (власна реєстрація, Google і Facebook), де Apple називає Sign in with Apple способом, що відповідає вимогам ([приклад](https://developer.apple.com/forums/thread/765145)). Версію 1.0.0 (8), яка зараз в App Store, завантажено 2026-09-20, а вхід через Google з'явився в коді 2026-11-04, тож її схвалення тут нічого не доводить. Тому це ймовірна причина відмови, і відмова версії зупиняє підписки. Два шляхи:
+   - доробити Sign in with Apple. Незавершена версія є в іншій гілці; потрібні налаштування у Firebase та Apple Developer і відкликання токена Apple під час видалення акаунта;
+   - сховати кнопку Google на iPhone. Тоді ті, хто входив через Google на iPhone, увійти не зможуть.
+4. **Сайт.** Опубліковані Умови кажуть, що підписки ще не продаються і що Pro буде лише річним. Опублікована Політика не згадує RevenueCat і покупки (перевірено 2026-11-26). Опублікувати підготовлені правки трьома мовами, потім відкрити обидві сторінки з iPhone кнопками на екрані Pro.
+5. **Опис в App Store.** Apple вимагає посилання на Умови й Політику і в застосунку, і в даних App Store ([Apple](https://developer.apple.com/app-store/subscriptions/)). Зі стандартною угодою Apple посилання на умови в картці застосунку немає ([Apple](https://developer.apple.com/help/app-store-connect/manage-app-information/provide-a-custom-license-agreement/)). За повідомленнями розробників на [форумі Apple](https://developer.apple.com/forums/thread/786790), перевіряльники тоді просять посилання в описі. У кожній мові опису додати два рядки: `Terms of Use: https://marvroute.com/terms/` і `Privacy Policy: https://marvroute.com/privacy/`. В описі також сказати, які функції потребують MarV Route Pro і що підписка поновлюється автоматично (правило 2.3.2). Станом на 2026-11-26 угода стандартна (Standard License Agreement), а поле Privacy Policy URL в **App Information** уже веде на сторінку конфіденційності сайту.
+6. **App Privacy.** App Store Connect → застосунок → **App Privacy** → **Edit**. Станом на 2026-11-26 у формі заявлено Precise Location, Email Address, User ID та Other User Content. Purchases не заявлено. Додати **Purchases** → **Purchase History**: мета Analytics і App Functionality, пов'язано з користувачем: так, відстеження: ні ([RevenueCat](https://www.revenuecat.com/docs/platform-resources/apple-platform-resources/apple-app-privacy)). **User ID** уже є; перевірити, що для нього теж позначено App Functionality і зв'язок із користувачем.
+7. **Демо-акаунт і нотатки до версії.** На сторінці версії, блок **App Review Information**: ім'я, e-mail і телефон у форматі з «+» і кодом країни. Позначити **Sign-in required** і дати e-mail та пароль акаунта, створеного в застосунку спеціально для перевірки, без Pro. Apple просить для підписок демо-акаунт із закінченою підпискою ([Apple](https://developer.apple.com/help/app-review/before-submitting-for-review/complete-review)); акаунт, який ніколи не купував, є нашим тлумаченням цієї вимоги. У полі **Notes** англійською написати:
+   - що нового: Pro тепер продається як підписка з автопоновленням, місячна й річна, з безкоштовним тижнем для нових підписників; раніше Pro-функції були відкриті всім, бо оплати ще не було;
+   - де екран покупки: вкладка Profile → Subscription, або будь-яка Pro-функція, наприклад експорт PDF;
+   - що застосунок працює й без акаунта (кнопка Continue without account);
+   - що Restore purchase, Terms of Service і Privacy Policy стоять унизу екрана Pro;
+   - що кнопка I have a promo code відкриває вікно Apple, а кодів ще немає, бо Apple дає створити їх лише після схвалення;
+   - що акаунт видаляється в Profile → Privacy & Data → Delete account і вікно попереджає про підписку;
+   - що покупки йдуть через Apple In-App Purchase і RevenueCat SDK, а вхід через Firebase Authentication;
+   - навіщо застосунку геолокація у фоні: запис поїздки триває із заблокованим екраном;
+   - на якому iPhone і з якою версією iOS перевірено.
+8. **Нова версія й подання.** Зібрати й завантажити збірку, як у частині 2 (варіант **TestFlight & App Store**). Створити нову версію iOS (зараз в App Store 1.0.0, нова буде 1.0.4), вибрати збірку, написати «What's New», вибрати **Manually release this version**. Далі покласти все в одне подання ([Apple](https://developer.apple.com/help/app-store-connect/manage-submissions-to-app-review/submit-an-in-app-purchase)):
+   1. **Monetization** → **Subscriptions** → місячна підписка → **Add for Review** → **Create New Submission** → вибрати iOS і нову версію. Коли запитає, додати й групу підписок.
+   2. Річна підписка → **Add for Review** → те саме чернеткове подання.
+   3. Якщо версії в чернетці немає: сторінка версії → **Add for Review** → та сама чернетка.
+   4. Відкрити чернетку й перевірити, що в ній чотири позиції: версія, група, місячна й річна підписки. Натиснути **Submit for Review**.
+
+   Так подають від 2026-07-15 ([примітки до випусків App Store Connect](https://developer.apple.com/help/app-store-connect/release-notes/)); старіші інструкції описують інше місце й старі назви статусів. Одночасно на розгляді може бути лише одне подання з версією iOS ([Apple](https://developer.apple.com/help/app-store-connect/manage-submissions-to-app-review/overview-of-submitting-for-review)). Подавати може Account Holder, Admin або App Manager.
+9. **Розгляд.** Apple пише, що половину подань розглядає швидше ніж за 24 години і 90% швидше ніж за 48 годин ([Apple](https://developer.apple.com/distribute/app-review/)). Якщо статус став **Unresolved Issues**, прочитати повідомлення в **App Review** і передати розробнику. Якщо перевіряльник бачить порожній екран Pro, а в Sandbox усе працює, RevenueCat радить перевірити склад подання й подати ту саму збірку ще раз ([RevenueCat](https://www.revenuecat.com/docs/test-and-launch/app-store-rejections)).
+10. **Після схвалення.** Версія має статус **Pending Developer Release**, підписки **Approved**. Випустити версію. Покупки можуть запрацювати не в усіх країнах одразу ([Apple TN3188](https://developer.apple.com/documentation/technotes/tn3188-troubleshooting-in-app-purchases-availability-in-the-app-store)); RevenueCat радить зачекати близько доби, перш ніж оголошувати ([RevenueCat](https://www.revenuecat.com/docs/test-and-launch/launch-checklist)). Зробити одну справжню покупку й перевірити, що Pro ввімкнувся. Після цього створити коди пропозицій.
+11. **Дрібниці в застосунку (робота в коді).** Знайдено читанням коду, однакові на Android та iPhone. Перед поданням варто виправити:
+    - коли Pro вмикається чи вимикається, головний екран будується заново, і відкрита вкладка губить незбережений вибір. Наприклад, після покупки зі Звітів період «Власний» повертається на «Цього місяця». До виправлення перевіряти період перед експортом;
+    - «Профіль → Про додаток» у кожній збірці пише «Тестова збірка». За правилом 2.2 бета-версіям не місце в App Store; чи відхилять через цей напис, не підтверджено;
+    - вступний путівник, «Допомога» й чекліст на Головній описують Pro-функції без позначки Pro, а чекліст без Pro неможливо завершити;
+    - кнопка промокоду на iPhone: залишити, сховати або додати посилання для активації, залежно від тесту в частині 1.
+12. **iOS 15.** Застосунок підтримує iOS 15, а там RevenueCat користується старим StoreKit 1 і потребує App-Specific Shared Secret ([RevenueCat](https://www.revenuecat.com/docs/service-credentials/itunesconnect-app-specific-shared-secret)). У записах є лише ключ In-App Purchase. Чи досить його для iOS 15, документація не каже. Або власник додає Shared Secret у RevenueCat, або розробник піднімає мінімальну iOS до 16.
+13. **iPad.** Застосунок зібраний і для iPad. Імовірно, Apple перевірятиме його й там, а картці в App Store потрібні знімки з iPad. Екран Pro на iPad не дивилися.
+14. **Сповіщення сервера Apple.** Підключено 2026-11-26. Після першої покупки перевірити в RevenueCat, що сповіщення надходять. З ними поновлення, повернення коштів і активація кодів доходять до RevenueCat без затримки.
+
+### Якщо тарифи не завантажились
+
+Екран Pro тоді пише «Не вдалося завантажити тарифи підписки» або «Підписка зараз недоступна» і дає кнопку повтору. Pro-функції при цьому замкнені. Причини, які називають Apple ([TN3186](https://developer.apple.com/documentation/technotes/tn3186-troubleshooting-in-app-purchases-availability-in-the-sandbox)) і RevenueCat ([довідка](https://www.revenuecat.com/docs/offerings/troubleshooting-offerings)):
+
+1. Угода Paid Apps, банк або податки не Active. Нова угода чи банківські дані можуть набирати чинності до 24 годин.
+2. У підписки немає ціни або локалізації, або дані неповні. RevenueCat зараховує до потрібних даних і знімок екрана з нотатками. Станом на 2026-11-26 ціна, країни й англійська локалізація є в обох підписок; знімка екрана й нотаток немає; назва групи для показу є. Після правок чекати до години.
+3. Bundle ID не збігається. У Xcode, App Store Connect і RevenueCat має бути точно `com.marvroute.app`, з тими самими малими літерами.
+4. Підпис: не вибрано команду, недійсний сертифікат чи профіль, для App ID вимкнено In-App Purchase, або членство в Apple Developer Program не чинне.
+5. Запуск у симуляторі, а не на iPhone, або покупку пробують без тестового покупця.
+6. Збірку зібрано з чужим ключем через `--dart-define=REVENUECAT_API_KEY=…` (ключ Test Store або Android).
+7. У RevenueCat продукти не входять в offering `default` або зник ключ In-App Purchase. За записами від 2026-11-23 тут усе гаразд.
+8. iPhone на iOS 15 без Shared Secret (пункт 12 частини 3).
+
+Як відрізнити причини. Запустити застосунок з Xcode і знайти в журналі рядки `[Purchases]`:
+
+- текст про те, що жоден продукт із RevenueCat не вдалося отримати з App Store Connect, з посиланням `rev.cat/why-are-offerings-empty`: причина на боці App Store, пункти 1–5;
+- текст про те, що для цього ключа в offerings немає продуктів: причина в RevenueCat, пункти 6–7;
+- видно один тариф замість двох: не завантажився один продукт, дивитися його дані в App Store Connect;
+- «Підписка зараз недоступна» без помилки в журналі: у RevenueCat немає поточного offering або в ньому немає місячного чи річного пакета.
+
+Статус продуктів «Could not check» у панелі RevenueCat покупкам не заважає: він лише означає, що не підключено ключ App Store Connect API.
 
 ## Як це влаштовано
 
@@ -87,7 +329,8 @@
   - скасована підписка закінчується рівно у свою дату;
   - відповідь магазину «не активна» вимикає Pro одразу.
 - Статус не зберігається в резервних копіях, тож копія не може перенести Pro на інший пристрій.
-- Покупець у RevenueCat — це акаунт застосунку (Firebase UID). Куплене на iPhone працює на Android у тому самому акаунті. Гість — анонімний покупець.
+- Покупець у RevenueCat: акаунт застосунку (Firebase UID). Куплене на iPhone працює на Android у тому самому акаунті. Гість є анонімним покупцем.
+- Покупку гостя RevenueCat сам приєднує до акаунта лише тоді, коли акаунт новий або до нього ще ніколи не приєднували гостя ([правила RevenueCat](https://www.revenuecat.com/docs/customers/identifying-customers)). В інших випадках покупка лишається в акаунті магазину (Apple чи Google), і після входу Pro вимикається. Її повертає «Відновити покупку»: відновлення приєднує покупку до поточного акаунта ([Restore Behavior](https://www.revenuecat.com/docs/projects/restore-behavior)).
 - Що відбувається, коли Pro зникає або з'являється (зміни від 2026-11-24, лише для збірок із ключем магазину):
   - **Автовиявлення поїздок.** Без Pro воно зупиняється, але налаштування користувача не стирається. Коли Pro повертається (наприклад, магазин відповів на кілька секунд пізніше за збережену відповідь), виявлення вмикається само з тими самими перевірками, що й після перезапуску. Зупинене вручну не вмикається.
   - **Оплата без підтвердження.** Якщо магазин міг узяти оплату, а RevenueCat її не підтвердив, екран Pro показує окреме повідомлення (не «спробуйте ще раз»). Застосунок сам перепитує сервер RevenueCat: одразу, а далі через 10, 30 і 90 секунд, доки Pro не ввімкнеться.
@@ -95,6 +338,12 @@
   - **Промокод на Android.** Після повернення з Google Play застосунок сам один раз відновлює покупки, але лише якщо сторінка Google Play справді відкрилася і застосунок побував у фоні. У вікні є підказка натиснути «Відновити покупку», якщо Pro не ввімкнувся.
   - **Видалення акаунта.** Якщо є чинна підписка з магазину, вікно попереджає, що видалення її не скасовує, і дає кнопку керування підпискою.
   - **Екран Pro.** Коли є пробний період, під кнопкою стоїть пряме речення: скільки днів безкоштовно, яка ціна потім і що вона списується автоматично.
+- Зміни від 2026-11-26 і 27, разом із ключем iPhone (перевірено тестами, на пристрої не запускали):
+  - **Гість купив Pro і потім увійшов.** Якщо магазин не приєднав покупку до акаунта, екран Pro показує вгорі підказку з кнопкою «Відновити покупку». Підказка зникає, коли Pro ввімкнувся, після відновлення (навіть якщо воно нічого не знайшло) або після зміни акаунта. Позначку про неї збережено на пристрої для акаунта, окремо від налаштувань, тож у резервну копію вона не потрапляє. Після перезапуску застосунку підказка повертається, щойно магазин відповість, що Pro в акаунта немає. Звичайна кнопка «Відновити покупку» внизу екрана Pro є завжди, доки Pro вимкнений.
+  - **Збережена відповідь магазину для гостя** стирається під час входу й після виходу з акаунта. RevenueCat після кожного виходу створює нового анонімного покупця, і стара відповідь йому не належить.
+  - **Екран Pro після закінчення Pro.** Якщо Pro закінчився, поки екран відкритий, тарифи завантажуються заново. Так екран не обіцяє пробний період, який магазин цьому покупцеві вже не дасть.
+  - **Пояснення «?» на екрані Pro** називає лише магазин цього пристрою: App Store на iPhone, Google Play на Android.
+  - **Імовірна причина пропуску GPS** на екрані поїздки більше не називає Android: текст однаковий на iPhone та Android.
 - Tester Pro видалено в усіх збірках. Старий статус `testerPro` у налаштуваннях або резервній копії читається як Free; чинна підписка RevenueCat повертає Pro через звичайну перевірку магазину. Поїздки й інші дані при цьому не видаляються.
 
 | Файл | Що робить |
@@ -122,7 +371,7 @@ Pro: експорт PDF і CSV, хмарна копія, автовизначе�
 3. У групі створити два продукти:
    - `marvroute_pro_monthly` — 1 місяць, 4,99 USD;
    - `marvroute_pro_annual` — 1 рік, 44,99 USD.
-4. Для кожного: локалізована назва й опис. Ціни для інших країн Apple перерахує від ціни в USD.
+4. Для кожного: локалізована назва й опис. Групі теж потрібна назва для показу хоча б однією мовою. Ціни для інших країн Apple перерахує від ціни в USD.
 5. Пробний період: вступна пропозиція «Free», 1 тиждень, для нових підписників, на обох продуктах.
 6. Бажано ввімкнути Billing Grace Period.
 
@@ -141,35 +390,52 @@ Pro: експорт PDF і CSV, хмарна копія, автовизначе�
 1. Створити проєкт і додати два застосунки: App Store (`com.marvroute.app`) і Google Play (`com.marvroute.app`). Майстер налаштування попросить ключ In-App Purchase від Apple і JSON сервісного акаунта від Google.
 2. Використати наявний entitlement **`marv_route_pro`** і прив'язати до нього реальні продукти обох магазинів. У Google Play це `marvroute_pro:monthly` і `marvroute_pro:annual`; після завантаження файлу доступу їх додає кнопка Import.
 3. В offering `default` додати пакети **Monthly** і **Annual**.
-4. Restore behavior залишити «Transfer to new App User ID».
-5. Бажано підключити сповіщення сервера від Apple і Google: поновлення й повернення коштів тоді приходять без затримки.
+4. Restore behavior залишити «Transfer to new App User ID». Із «Keep with original App User ID» покупка чи відновлення з іншого акаунта застосунку закінчуються помилкою ([RevenueCat](https://www.revenuecat.com/docs/projects/restore-behavior)). Окремого тексту для неї в застосунку немає: він покаже загальне «Покупка не пройшла» або «Підписка зараз недоступна».
+5. Підключити сповіщення сервера від Apple і Google: поновлення й повернення коштів тоді приходять без затримки. Обидва підключено: Google 2026-11-24, Apple 2026-11-26.
 
 ### 4. Ключі в застосунку
 
-Вписати публічні SDK-ключі в `lib/core/subscription/subscription_config.dart`:
+Публічні SDK-ключі вписані в `lib/core/subscription/subscription_config.dart`:
 
 ```dart
-static const androidApiKey = 'goog_...'; // вписано
-static const iosApiKey = ''; // 'appl_...' перед збіркою для iPhone
+static const androidApiKey = 'goog_...'; // вписано 2026-11-24
+static const iosApiKey = 'appl_...'; // вписано 2026-11-26
 ```
 
-Це публічні ключі, їх можна тримати в репозиторії. Тести не залежать від того, які ключі вписані: кожен тест сам каже, для якої збірки він (`subscriptionWithoutStore()` або `subscriptionWithStore()` у `test/subscription/fakes.dart`), а єдиний файл, що дивиться на справжні ключі, це `test/subscription/subscription_config_test.dart`. Для запуску з Test Store ключ, як і раніше, передається через `--dart-define=REVENUECAT_API_KEY=test_...`; для релізних збірок цей параметр не використовувати.
+Це публічні ключі, їх можна тримати в репозиторії. Порожній ключ вимикає магазин на своїй платформі: там Pro відкритий усім, а екран Pro каже «Pro зараз безкоштовний».
+
+Тести не залежать від того, які ключі вписані: кожен тест сам каже, для якої збірки він (`subscriptionWithoutStore()` або `subscriptionWithStore()` у `test/subscription/fakes.dart`). Єдиний файл, що дивиться на справжні ключі, це `test/subscription/subscription_config_test.dart`. Він перевіряє, що обидва ключі є й мають правильний вигляд і що на обох платформах Pro дає лише магазин. Якщо ключ прибрати, цей тест треба змінити разом із ним.
+
+Для запуску з Test Store ключ, як і раніше, передається через `--dart-define=REVENUECAT_API_KEY=test_...`; для релізних збірок цей параметр не використовувати. Параметр замінює ключ на всіх платформах.
 
 ### 5. Документи й декларації
 
-Стан на 2026-11-24: правки сайту підготовлені **локально й не опубліковані** у копії `C:\Users\march\Documents\Codex\2026-05-31\new-chat\web-site-route` (репозиторій `MarV-IT/web-site.MarVRoute`, поверх опублікованого `eb1b371`, без коміту): Умови, Політика конфіденційності, сторінки підтримки й видалення акаунта англійською, українською і французькою, а також головна сторінка англійською й українською. Публікує власник після перегляду; дату набрання чинності (зараз 24 листопада 2026) треба виставити на день публікації. Копії патчів: `.ai/local/site-paid-launch/`.
+Стан на 2026-11-24: правки сайту підготовлені **локально й не опубліковані** у локальній копії репозиторію сайту на комп'ютері власника (репозиторій `MarV-IT/web-site.MarVRoute`, поверх опублікованого `eb1b371`, без коміту): Умови, Політика конфіденційності, сторінки підтримки й видалення акаунта англійською, українською і французькою, а також головна сторінка англійською й українською. Публікує власник після перегляду; дату набрання чинності (зараз 24 листопада 2026) треба виставити на день публікації. Копії патчів лежать лише на комп'ютері власника й у репозиторій не входять.
+
+Опублікований сайт перевірено 2026-11-26. Англійські Умови (чинні з 10 листопада 2026) досі кажуть, що підписки ще не продаються і що Pro буде річною підпискою; місячного тарифу й RevenueCat там немає. Англійська Політика конфіденційності (та сама дата) не згадує RevenueCat, покупки чи підписки. Екран Pro веде саме на ці сторінки, тому правки треба опублікувати до випуску збірки з платежами і до подання в Apple.
 
 Що мало змінитися (і змінено в локальній копії):
 
-
-- **Умови на сайті.** Зараз там написано, що Pro продається лише як річна підписка. Треба дописати місячну.
+- **Умови на сайті.** Зараз там написано, що Pro продається лише як річна підписка. Треба дописати місячну, 7 днів пробного періоду, автопоновлення і де скасувати.
 - **Політика конфіденційності.** Додати RevenueCat як обробника: він отримує ідентифікатор акаунта й історію покупок. Рекламні ідентифікатори в застосунку вимкнені.
 - **Play Console → Data safety.** Додати «Purchase history».
-- **App Store → App Privacy.** Додати «Purchases».
+- **App Store → App Privacy.** Додати Purchases → Purchase History (станом на 2026-11-26 не заявлено). Що саме відповісти, написано в частині 3 розділу [Перевірка підписки на iPhone](#перевірка-підписки-на-iphone).
 
 ### 6. Випуск
 
-Версію піднято до 1.0.4+15, текст «Що нового» оновлено, ключ Android у коді. Далі: зібрати підписаний пакет, покласти його у внутрішнє тестування Google Play, зробити тестову покупку (чекліст нижче) і лише після цього просувати у відкрите тестування та продакшн. Наступне завантаження в Google Play після цього потребує versionCode 16 або вище.
+Версію піднято до 1.0.4+15, текст «Що нового» оновлено, ключі Android та iPhone в коді.
+
+**Android.** Зібрати підписаний пакет, покласти його у внутрішнє тестування Google Play, зробити тестову покупку (чекліст нижче) і лише після цього просувати у відкрите тестування та продакшн. Наступне завантаження в Google Play після цього потребує versionCode 16 або вище.
+
+**iPhone.** Порядок такий, подробиці в розділі [Перевірка підписки на iPhone](#перевірка-підписки-на-iphone):
+
+1. Тестова покупка в Sandbox на власному iPhone зі збірки, запущеної з MacBook. Це перший справжній запуск коду покупки для iOS.
+2. За потреби: збірка в TestFlight для інших тестувальників. Кожне завантаження в App Store Connect потребує номера збірки, якого там ще не було. Станом на 2026-11-26 там є лише 1.0.0 (8), тож 15 вільний.
+3. Підготовка до розгляду: сайт, вхід (правило 4.8), знімок екрана й нотатки, App Privacy.
+4. Подання одним пакетом: нова версія застосунку, група підписок і обидві підписки. Окремо від версії першу підписку Apple не розглядає.
+5. Після схвалення: випуск версії, одна справжня покупка для перевірки, далі коди пропозицій.
+
+Номер версії спільний для обох платформ (`pubspec.yaml`). Вікно «Що нового» показується один раз на версію. iPhone, на якому вже відкривали збірку 1.0.4 без ключа, бачив там «Pro зараз безкоштовний» і текст про платну підписку вже не побачить, доки версія не зміниться. В App Store і TestFlight є лише 1.0.0 (8), тож це можуть бути тільки пристрої, на які 1.0.4 ставили з MacBook.
 
 ## Перевірка перед випуском
 
@@ -187,11 +453,14 @@ static const iosApiKey = ''; // 'appl_...' перед збіркою для iPho
 - [ ] iOS: окремий прохід для grace period і billing retry.
 - [ ] Android: пауза підписки в Play.
 - [ ] Покупка на одній платформі відкриває Pro на іншій у тому самому акаунті.
-- [ ] Paywall містить ціну, період, умови поновлення, «Відновити покупку», «Умови», «Конфіденційність».
+- [ ] Paywall містить ціну, період, умови поновлення, «Відновити покупку», «Умови використання», «Політика конфіденційності».
 
 Як тестувати:
 
-- **iOS:** Sandbox-акаунти або StoreKit Testing у Xcode. У Sandbox періоди прискорені.
+- **iOS:** Sandbox-акаунт на власному iPhone або TestFlight. Покрокова інструкція є в розділі [Перевірка підписки на iPhone](#перевірка-підписки-на-iphone).
+  - У Sandbox місячна підписка поновлюється кожні 5 хвилин, річна щогодини, не більше 12 разів. У TestFlight будь-яка підписка поновлюється раз на добу, до 6 разів за тиждень.
+  - Тестову підписку скасовують у налаштуваннях iPhone (Settings → Developer → Sandbox Apple Account; на iOS 16 і 17, за RevenueCat, Settings → App Store → Sandbox Account), а не кнопкою «Керувати підпискою» в застосунку.
+  - StoreKit Testing у Xcode з локальним файлом `.storekit` не налаштовано: такого файлу в репозиторії немає. Цей спосіб слабший за Sandbox: покупки підписує сам Xcode, а справжні продукти з App Store Connect, угоди й сервери Apple не перевіряються ([Apple](https://developer.apple.com/documentation/xcode/setting-up-storekit-testing-in-xcode)).
 - **Android:** збірка у внутрішньому тестуванні Play і акаунт із License testers. Періоди теж прискорені.
 - **Без магазинів:** RevenueCat Test Store. Запуск із тестовим ключем:
 

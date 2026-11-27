@@ -18,6 +18,11 @@ class FakeGateway implements PurchaseGateway {
   String? user;
   bool started = false;
 
+  /// Whether the store joins what a guest bought to the account that signs
+  /// in. RevenueCat does so for an account that is new to it or was never
+  /// joined with a guest before, and for no other.
+  bool joinsGuestToAccount = false;
+
   PurchaseFailure? connectFailure;
   PurchaseFailure? stateFailure;
   PurchaseFailure? plansFailure;
@@ -77,6 +82,14 @@ class FakeGateway implements PurchaseGateway {
     calls.add('switch:$appUserId');
     await connectGate?.future;
     if (connectFailure != null) throw connectFailure!;
+    if ((user == null) != (appUserId == null)) {
+      // Signing in leaves the anonymous customer behind for good, and
+      // signing out makes a new one.
+      final guest = byUser.remove(null);
+      if (appUserId != null && guest != null && joinsGuestToAccount) {
+        byUser[appUserId] = guest;
+      }
+    }
     user = appUserId;
     _heard(byUser[user] ?? SubscriptionState.none);
   }
