@@ -119,6 +119,8 @@ class _ScreenAuth extends Fake implements AuthService {
   @override
   bool get supportsGoogleSignIn => true;
   @override
+  bool get supportsAppleSignIn => false;
+  @override
   Future<UserCredential?> signInWithGoogle() => onGoogle!();
 }
 
@@ -379,6 +381,33 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(strings.authenticationFailedTryAgain), findsOneWidget);
     expect(find.text(strings.authWrongPassword), findsNothing);
+  });
+
+  testWidgets('Google switched off in Firebase is not blamed on passwords', (
+    tester,
+  ) async {
+    final screenAuth = _ScreenAuth()
+      ..onGoogle = () async =>
+          throw FirebaseAuthException(code: 'operation-not-allowed');
+    const strings = AppStrings(AppLanguage.ukrainian);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AuthScreen(
+          strings: strings,
+          onContinueAsGuest: () {},
+          authService: screenAuth,
+        ),
+      ),
+    );
+    final button = find.widgetWithText(
+      OutlinedButton,
+      strings.continueWithGoogle,
+    );
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.text(strings.authSignInMethodUnavailable), findsOneWidget);
+    expect(find.text(strings.authOperationNotAllowed), findsNothing);
   });
 
   testWidgets('Google account conflict gives existing sign-in guidance', (

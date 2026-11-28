@@ -26,9 +26,9 @@ flutter test
 flutter build apk --release
 ```
 
-On macOS, check native iOS compilation with `flutter build ios --release --no-codesign`. For a physical iPhone, open `ios/Runner.xcworkspace` and select your Apple development team and signing profile. The bundle identifier on both platforms is `com.marvroute.app`.
+On macOS, check native iOS compilation with `flutter build ios --release --no-codesign`. For a physical iPhone, open `ios/Runner.xcworkspace` and select your Apple development team and signing profile. The bundle identifier on both platforms is `com.marvroute.app`. The iOS target carries the Sign in with Apple entitlement (`ios/Runner/Runner.entitlements`), so the App ID needs that capability. Sign in with Apple has not been built or run on a Mac or an iPhone yet.
 
-Firebase initializes from `lib/firebase_options.dart`; Android also uses `android/app/google-services.json`. Keep these and `firebase.json` consistent when reconfiguring Firebase. Cloud access depends on the project's deployed authentication settings and Firestore rules.
+Firebase initializes from `lib/firebase_options.dart`; Android also uses `android/app/google-services.json`. Keep these and `firebase.json` consistent when reconfiguring Firebase. Cloud access depends on the project's deployed authentication settings and Firestore rules. Sign-in uses Firebase Authentication: e-mail and password, Google, and on iOS Sign in with Apple. Each provider must be enabled in the Firebase console. Withdrawing Apple access when an account is deleted also needs the Services ID and OAuth code flow fields of the Apple provider; the owner steps are in [SUBSCRIPTIONS.md](SUBSCRIPTIONS.md).
 
 Android release signing uses local `android/key.properties` when present. Without it, builds use a debug key for local/CI verification; store distribution requires release credentials.
 

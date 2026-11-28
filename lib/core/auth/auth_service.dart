@@ -1,8 +1,10 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'account_session_service.dart';
+import 'apple_auth_client.dart';
 import 'google_auth_client.dart';
 
 class AuthService {
@@ -11,10 +13,12 @@ class AuthService {
     AccountSessionService? session,
     FlutterSecureStorage? secureStorage,
     GoogleAuthClient? googleAuth,
+    AppleAuthClient? appleAuth,
   }) : _auth = auth ?? FirebaseAuth.instance,
        _session = session ?? AccountSessionService.instance,
        _secureStorage = secureStorage ?? const FlutterSecureStorage(),
-       _googleAuth = googleAuth ?? GoogleAuthClient();
+       _googleAuth = googleAuth ?? GoogleAuthClient(),
+       _appleAuth = appleAuth ?? AppleAuthClient();
 
   static const _sessionExpectedKey = 'firebase_auth_session_expected';
   static const _storedEmailKey = 'auth_email';
@@ -23,8 +27,16 @@ class AuthService {
   final FirebaseAuth _auth;
   final AccountSessionService _session;
   final GoogleAuthClient _googleAuth;
+  final AppleAuthClient _appleAuth;
+
+  /// Set when the user confirms their Apple account before deletion; lets
+  /// the app withdraw its Apple access as that account is removed. The code
+  /// works once and only for the account it was issued to.
+  ({String uid, String code})? _appleRevocation;
 
   bool get supportsGoogleSignIn => _googleAuth.isSupported;
+
+  bool get supportsAppleSignIn => _appleAuth.isSupported;
 
   User? get currentUser =>
       _session.isReady && _session.user?.uid == _auth.currentUser?.uid
@@ -203,6 +215,17 @@ class AuthService {
     return credential;
   }
 
+  Future<UserCredential?> signInWithApple() async {
+    final credential = await _appleAuth.signIn(_auth);
+    if (credential == null) return null;
+
+    // Never restore a previous password account after an Apple session.
+    await _clearCredentials();
+    await _setSessionExpected(true);
+    await _session.synchronize();
+    return credential;
+  }
+
   Future<void> _clearGoogleSession() async {
     try {
       await _googleAuth.signOut();
@@ -211,13 +234,21 @@ class AuthService {
     }
   }
 
-  /// Complete the Google chooser before any account data is removed.
+  static bool _signedInWith(User user, String providerId) =>
+      user.providerData.any((provider) => provider.providerId == providerId);
+
+  /// The Apple sheet exists only where Apple sign-in is offered. Elsewhere
+  /// an account that also has Apple is confirmed like any other account,
+  /// and Apple access cannot be withdrawn from that device.
+  bool _confirmsWithApple(User user) =>
+      _appleAuth.isSupported && _signedInWith(user, 'apple.com');
+
+  /// Complete the Google chooser or the Apple sheet before any account data
+  /// is removed.
   Future<void> prepareForAccountDeletion() async {
     final user = _auth.currentUser;
     if (user == null) throw StateError('Not signed in');
-    if (!user.providerData.any(
-      (provider) => provider.providerId == 'google.com',
-    )) {
+    if (!_confirmsWithApple(user) && !_signedInWith(user, 'google.com')) {
       return;
     }
     final revision = _session.revision;
@@ -231,18 +262,21 @@ class AuthService {
   ///
   /// Firebase rejects deletion when the sign-in is older than a few minutes,
   /// so on `requires-recent-login` we re-authenticate with the account's
-  /// provider and retry once. Google accounts may show an account chooser.
+  /// provider and retry once. Google accounts may show an account chooser
+  /// and Apple accounts the Apple sheet.
   Future<void> deleteAccount() async {
     final user = _auth.currentUser;
     if (user == null) throw StateError('Not signed in');
     final revision = _session.revision;
 
     try {
+      await _revokeAppleAccess(user);
       await user.delete();
     } on FirebaseAuthException catch (e) {
       if (e.code != 'requires-recent-login') rethrow;
       final refreshed = await _reauthenticate(user);
       if (refreshed == null || revision != _session.revision) rethrow;
+      await _revokeAppleAccess(refreshed);
       await refreshed.delete();
     }
 
@@ -254,11 +288,42 @@ class AuthService {
     await _session.synchronize();
   }
 
+  /// Apple requires an app to withdraw its access when an account that
+  /// signed in with Apple is deleted. Must run while still signed in.
+  Future<void> _revokeAppleAccess(User user) async {
+    final pending = _appleRevocation;
+    _appleRevocation = null;
+    // A code left over from an abandoned deletion belongs to that account.
+    if (pending == null || pending.uid != user.uid) return;
+    try {
+      await _auth.revokeTokenWithAuthorizationCode(pending.code);
+    } catch (error) {
+      // Deleting the account and its data must not depend on this call;
+      // the user can still remove the app under Apple ID settings.
+      if (kDebugMode) {
+        final reason = error is FirebaseAuthException
+            ? '${error.code} ${error.message}'
+            : '$error';
+        debugPrint('[Auth] Apple access was not withdrawn: $reason');
+      }
+    }
+  }
+
   Future<User?> _reauthenticate(User user) async {
     if (_auth.currentUser?.uid != user.uid) return null;
-    if (user.providerData.any(
-      (provider) => provider.providerId == 'google.com',
-    )) {
+    // Apple comes first: only its sheet gives the code that withdraws
+    // Apple access, also for an account that has Google as well.
+    if (_confirmsWithApple(user)) {
+      // Firebase rejects a different Apple ID; never switch users here.
+      final confirmed = await _appleAuth.reauthenticate(user);
+      if (confirmed == null || _auth.currentUser?.uid != user.uid) return null;
+      final code = confirmed.additionalUserInfo?.authorizationCode;
+      _appleRevocation = code == null || code.isEmpty
+          ? null
+          : (uid: user.uid, code: code);
+      return user;
+    }
+    if (_signedInWith(user, 'google.com')) {
       final credential = await _googleAuth.requestCredential();
       if (credential == null || _auth.currentUser?.uid != user.uid) return null;
       // Firebase rejects a different Google account; never switch users here.

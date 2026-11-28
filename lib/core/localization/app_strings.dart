@@ -3284,6 +3284,18 @@ class AppStrings {
     fa: 'ادامه با Google',
   );
 
+  String get continueWithApple => _value(
+    en: 'Continue with Apple',
+    es: 'Continuar con Apple',
+    fr: 'Continuer avec Apple',
+    ru: 'Продолжить с Apple',
+    uk: 'Продовжити з Apple',
+    fa: 'ادامه با Apple',
+  );
+
+  String get orDivider =>
+      _value(en: 'or', es: 'o', fr: 'ou', ru: 'или', uk: 'або', fa: 'یا');
+
   String get authUseExistingSignIn => _value(
     en: 'This email already has an account. Sign in with your original method.',
     es: 'Este correo ya tiene una cuenta. Inicia sesión con tu método original.',
@@ -4983,6 +4995,15 @@ class AppStrings {
     ru: 'Вход по email/паролю не включён.',
     uk: 'Вхід через email/пароль не ввімкнено.',
     fa: 'ورود با ایمیل/رمز عبور فعال نیست.',
+  );
+
+  String get authSignInMethodUnavailable => _value(
+    en: 'This sign-in method is not available right now.',
+    es: 'Este método de inicio de sesión no está disponible ahora.',
+    fr: 'Cette méthode de connexion n’est pas disponible pour le moment.',
+    ru: 'Этот способ входа сейчас недоступен.',
+    uk: 'Цей спосіб входу зараз недоступний.',
+    fa: 'این روش ورود اکنون در دسترس نیست.',
   );
 
   String get authenticationFailedTryAgain => _value(

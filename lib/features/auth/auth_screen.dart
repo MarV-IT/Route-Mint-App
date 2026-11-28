@@ -148,7 +148,7 @@ class _AuthScreenState extends State<AuthScreen> {
       widget.onAuthenticated?.call();
     } on FirebaseAuthException catch (error) {
       if (!mounted) return;
-      setState(() => _errorMessage = _mapError(error, isGoogle: true));
+      setState(() => _errorMessage = _mapError(error, isProvider: true));
     } on GoogleSignInException catch (_) {
       if (!mounted) return;
       setState(
@@ -164,7 +164,41 @@ class _AuthScreenState extends State<AuthScreen> {
     }
   }
 
-  String _mapError(FirebaseAuthException e, {bool isGoogle = false}) {
+  Future<void> _handleAppleSignIn() async {
+    if (_isLoading) return;
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+    try {
+      final result = await _authService.signInWithApple();
+      if (!mounted || result == null) return;
+      widget.onAuthenticated?.call();
+    } on FirebaseAuthException catch (error) {
+      if (kDebugMode) {
+        debugPrint(
+          '[Auth] Apple sign-in failed: ${error.code} ${error.message}',
+        );
+      }
+      if (!mounted) return;
+      setState(() => _errorMessage = _mapError(error, isProvider: true));
+    } catch (error) {
+      if (kDebugMode) {
+        debugPrint('[Auth] Apple sign-in failed: $error');
+      }
+      if (!mounted) return;
+      setState(
+        () => _errorMessage = widget.strings.authenticationFailedTryAgain,
+      );
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  /// [isProvider] marks Google and Apple sign-in, where a rejected
+  /// credential has nothing to do with a password and a method that is
+  /// switched off in Firebase is not the e-mail and password one.
+  String _mapError(FirebaseAuthException e, {bool isProvider = false}) {
     final s = widget.strings;
     return switch (e.code) {
       'email-already-in-use' => s.authEmailAlreadyInUse,
@@ -172,11 +206,12 @@ class _AuthScreenState extends State<AuthScreen> {
       'weak-password' => s.authWeakPassword,
       'wrong-password' => s.authWrongPassword,
       'invalid-credential' =>
-        isGoogle ? s.authenticationFailedTryAgain : s.authWrongPassword,
+        isProvider ? s.authenticationFailedTryAgain : s.authWrongPassword,
       'user-not-found' => s.authUserNotFound,
       'network-request-failed' => s.networkErrorCheckConnection,
       'too-many-requests' => s.authTooManyRequests,
-      'operation-not-allowed' => s.authOperationNotAllowed,
+      'operation-not-allowed' =>
+        isProvider ? s.authSignInMethodUnavailable : s.authOperationNotAllowed,
       'account-exists-with-different-credential' => s.authUseExistingSignIn,
       _ => s.authenticationFailedTryAgain,
     };
@@ -351,8 +386,12 @@ class _AuthScreenState extends State<AuthScreen> {
                   const SizedBox(height: 16),
 
                   // ── Submit button ────────────────────────────────────────
+                  // Apple asks that no other sign-in button is larger than
+                  // its own, so the two match where the Apple button shows.
                   SizedBox(
-                    height: 48,
+                    height: _authService.supportsAppleSignIn
+                        ? _AppleSignInButton.height
+                        : 48,
                     child: FilledButton(
                       onPressed: _isLoading ? null : _handleSubmit,
                       child: _isLoading
@@ -376,7 +415,7 @@ class _AuthScreenState extends State<AuthScreen> {
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 12),
                         child: Text(
-                          'or',
+                          s.orDivider,
                           style: Theme.of(context).textTheme.bodySmall
                               ?.copyWith(color: cs.onSurfaceVariant),
                         ),
@@ -385,6 +424,16 @@ class _AuthScreenState extends State<AuthScreen> {
                     ],
                   ),
                   const SizedBox(height: 16),
+
+                  // Apple asks for its button to be at least as prominent as
+                  // any other sign-in option, so it comes first.
+                  if (_authService.supportsAppleSignIn) ...[
+                    _AppleSignInButton(
+                      label: s.continueWithApple,
+                      onPressed: _isLoading ? null : _handleAppleSignIn,
+                    ),
+                    const SizedBox(height: 12),
+                  ],
 
                   if (_authService.supportsGoogleSignIn) ...[
                     OutlinedButton.icon(
@@ -409,6 +458,62 @@ class _AuthScreenState extends State<AuthScreen> {
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A custom Sign in with Apple button: an approved title, black on light
+/// backgrounds and white on dark ones, Apple's default height, and the
+/// title sized to that height the way the system button does.
+///
+/// One rule is still open. Apple allows only its own logo artwork (Apple
+/// Design Resources) on a custom button, and the logo here is the Material
+/// icon. Replace it when the artwork is in assets/icons; SUBSCRIPTIONS.md
+/// has the owner step.
+class _AppleSignInButton extends StatelessWidget {
+  const _AppleSignInButton({required this.label, required this.onPressed});
+
+  /// Apple's default height. Its PNG logo files fit this height only.
+  static const double height = 44;
+
+  /// Apple sizes the title at 43% of the button height.
+  static const double titleSize = height * 0.43;
+
+  final String label;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return FilledButton(
+      onPressed: onPressed,
+      style: FilledButton.styleFrom(
+        backgroundColor: dark ? Colors.white : Colors.black,
+        foregroundColor: dark ? Colors.black : Colors.white,
+        minimumSize: const Size.fromHeight(height),
+      ),
+      // The proportions are fixed, so the title does not follow the text
+      // size setting. It shrinks only when the button is too narrow.
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.apple, size: 22),
+            const SizedBox(width: 8),
+            Text(
+              label,
+              maxLines: 1,
+              softWrap: false,
+              textScaler: TextScaler.noScaling,
+              style: const TextStyle(
+                fontSize: titleSize,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
         ),
       ),
     );

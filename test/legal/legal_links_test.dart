@@ -11,8 +11,14 @@ import 'package:route_mint_app/features/auth/auth_screen.dart';
 import 'package:route_mint_app/shared/widgets/legal_consent_notice.dart';
 
 class _ScreenAuth extends Fake implements AuthService {
+  _ScreenAuth({this.apple = false});
+
+  /// True plays an iPhone, where the Apple button is offered too.
+  final bool apple;
   @override
   bool get supportsGoogleSignIn => true;
+  @override
+  bool get supportsAppleSignIn => apple;
 }
 
 void main() {
@@ -106,7 +112,7 @@ void main() {
       MaterialApp(
         home: AuthScreen(
           strings: strings,
-          authService: _ScreenAuth(),
+          authService: _ScreenAuth(apple: true),
           onContinueAsGuest: () {},
         ),
       ),
@@ -117,6 +123,7 @@ void main() {
         .dy;
     for (final action in [
       find.widgetWithText(FilledButton, strings.signIn),
+      find.widgetWithText(FilledButton, strings.continueWithApple),
       find.widgetWithText(OutlinedButton, strings.continueWithGoogle),
       find.widgetWithText(OutlinedButton, strings.continueWithoutAccount),
     ]) {
@@ -180,7 +187,9 @@ void main() {
                 child: AuthScreen(
                   key: ValueKey('$platform-$language'),
                   strings: strings,
-                  authService: _ScreenAuth(),
+                  authService: _ScreenAuth(
+                    apple: platform == TargetPlatform.iOS,
+                  ),
                   onContinueAsGuest: () {},
                 ),
               ),
@@ -197,6 +206,8 @@ void main() {
             find.widgetWithText(TextButton, strings.termsOfService),
             find.widgetWithText(TextButton, strings.privacyPolicy),
             find.widgetWithText(FilledButton, strings.createAccount),
+            if (platform == TargetPlatform.iOS)
+              find.widgetWithText(FilledButton, strings.continueWithApple),
             find.widgetWithText(OutlinedButton, strings.continueWithGoogle),
             find.widgetWithText(OutlinedButton, strings.continueWithoutAccount),
           ]) {
