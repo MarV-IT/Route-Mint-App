@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:route_mint_app/app/app.dart';
@@ -15,6 +17,7 @@ import 'package:route_mint_app/core/backup/cloud_backup_service.dart';
 import 'package:route_mint_app/core/localization/app_strings.dart';
 import 'package:route_mint_app/core/storage/account_data_store.dart';
 import 'package:route_mint_app/features/auth/auth_screen.dart';
+import 'package:route_mint_app/shared/widgets/legal_consent_notice.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// What happened, in order, so tests can check that Apple access is
@@ -213,12 +216,22 @@ class _ScreenAuth extends Fake implements AuthService {
   _ScreenAuth({this.apple = true});
   final bool apple;
   Future<UserCredential?> Function()? onApple;
+  Future<UserCredential?> Function()? onGoogle;
+  Future<UserCredential> Function()? onEmail;
+  Future<void> Function()? onReset;
   @override
   bool get supportsAppleSignIn => apple;
   @override
   bool get supportsGoogleSignIn => true;
   @override
   Future<UserCredential?> signInWithApple() => onApple!();
+  @override
+  Future<UserCredential?> signInWithGoogle() => onGoogle!();
+  @override
+  Future<UserCredential> signInWithEmail(String email, String password) =>
+      onEmail!();
+  @override
+  Future<void> sendPasswordResetEmail(String email) => onReset!();
 }
 
 void main() {
@@ -806,19 +819,39 @@ void main() {
       _ScreenAuth screenAuth, {
       VoidCallback? onAuthenticated,
       Brightness brightness = Brightness.light,
+      TextDirection textDirection = TextDirection.ltr,
     }) => MaterialApp(
       theme: ThemeData(brightness: brightness),
-      home: AuthScreen(
-        strings: strings,
-        onContinueAsGuest: () {},
-        onAuthenticated: onAuthenticated,
-        authService: screenAuth,
+      home: Directionality(
+        textDirection: textDirection,
+        child: AuthScreen(
+          strings: strings,
+          onContinueAsGuest: () {},
+          onAuthenticated: onAuthenticated,
+          authService: screenAuth,
+        ),
       ),
     );
 
     final appleButton = find.widgetWithText(
       FilledButton,
       strings.continueWithApple,
+    );
+    final googleButton = find.widgetWithText(
+      OutlinedButton,
+      strings.continueWithGoogle,
+    );
+    final emailField = find.widgetWithText(TextField, strings.email);
+    const whiteLogo = 'assets/sign_in_with_apple/siwa_logo_white.png';
+    const blackLogo = 'assets/sign_in_with_apple/siwa_logo_black.png';
+
+    Finder logo(String asset) => find.descendant(
+      of: appleButton,
+      matching: find.byWidgetPredicate((widget) {
+        if (widget is! Image) return false;
+        final image = widget.image;
+        return image is AssetImage && image.assetName == asset;
+      }),
     );
 
     testWidgets('shows the Apple button above Google where it is offered', (
@@ -828,10 +861,7 @@ void main() {
       await tester.ensureVisible(appleButton);
 
       expect(appleButton, findsOneWidget);
-      expect(
-        find.descendant(of: appleButton, matching: find.byIcon(Icons.apple)),
-        findsOneWidget,
-      );
+      expect(logo(whiteLogo), findsOneWidget);
       final google = find.widgetWithText(
         OutlinedButton,
         strings.continueWithGoogle,
@@ -860,20 +890,27 @@ void main() {
     testWidgets('is black on a light screen and white on a dark one', (
       tester,
     ) async {
-      Color? background() => tester
-          .widget<FilledButton>(appleButton)
-          .style
-          ?.backgroundColor
-          ?.resolve({});
+      // The logo file cannot change its colours, so the button and its title
+      // keep theirs too, ready or switched off.
+      void expectColours({required Color button, required Color title}) {
+        final style = tester.widget<FilledButton>(appleButton).style!;
+        for (final states in [
+          <WidgetState>{},
+          {WidgetState.disabled},
+        ]) {
+          expect(style.backgroundColor?.resolve(states), button);
+          expect(style.foregroundColor?.resolve(states), title);
+        }
+      }
 
       await tester.pumpWidget(screen(_ScreenAuth()));
-      expect(background(), Colors.black);
+      expectColours(button: Colors.black, title: Colors.white);
 
       await tester.pumpWidget(
         screen(_ScreenAuth(), brightness: Brightness.dark),
       );
       await tester.pumpAndSettle();
-      expect(background(), Colors.white);
+      expectColours(button: Colors.white, title: Colors.black);
     });
 
     testWidgets('a successful sign-in moves on', (tester) async {
@@ -1056,17 +1093,621 @@ void main() {
         greaterThan(button.width),
       );
       expect(drawn.left, greaterThanOrEqualTo(button.left));
-      expect(drawn.right, lessThanOrEqualTo(button.right));
+      // Apple asks for at least 8% of the button's width after the title.
+      expect(
+        drawn.right,
+        lessThanOrEqualTo(button.right - button.width * 0.08 + 0.01),
+      );
+      // Only the title gives way. The logo file keeps its size.
+      expect(tester.getSize(logo(whiteLogo)), const Size(31, 44));
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('the word above the buttons is translated', (tester) async {
+    testWidgets('carries Apple\'s logo file, white on black and black on '
+        'white', (tester) async {
+      // The file is drawn as it comes: no tint, no blending, no fading and
+      // no fitting rule that could stretch or cut it.
+      void expectUnchanged(String asset) {
+        final picture = tester.widget<Image>(logo(asset));
+        expect(picture.color, isNull);
+        expect(picture.colorBlendMode, isNull);
+        expect(picture.opacity, isNull);
+        expect(picture.fit, isNull);
+      }
+
+      await tester.pumpWidget(screen(_ScreenAuth()));
+
+      expect(logo(whiteLogo), findsOneWidget);
+      expect(logo(blackLogo), findsNothing);
+      expect(find.byIcon(Icons.apple), findsNothing);
+      expectUnchanged(whiteLogo);
+      // Shown whole: as tall as the button, at the file's own width, with
+      // nothing added above or below it.
+      final button = tester.getRect(
+        find.descendant(of: appleButton, matching: find.byType(Material)).first,
+      );
+      final image = tester.getRect(logo(whiteLogo));
+      expect(image.size, const Size(31, 44));
+      expect(image.top, button.top);
+      expect(image.bottom, button.bottom);
+
+      await tester.pumpWidget(
+        screen(_ScreenAuth(), brightness: Brightness.dark),
+      );
+      await tester.pumpAndSettle();
+      expect(logo(blackLogo), findsOneWidget);
+      expect(logo(whiteLogo), findsNothing);
+      expectUnchanged(blackLogo);
+    });
+
+    testWidgets('keeps the logo and the title together in the middle', (
+      tester,
+    ) async {
+      await tester.pumpWidget(screen(_ScreenAuth()));
+
+      // The test font is wide enough to fill the button, so the spare room
+      // around a real title cannot be measured here. The row's own setting
+      // is checked instead.
+      expect(
+        tester
+            .widget<Row>(
+              find.descendant(of: appleButton, matching: find.byType(Row)),
+            )
+            .mainAxisAlignment,
+        MainAxisAlignment.center,
+      );
+      final button = tester.getRect(appleButton);
+      final image = tester.getRect(logo(whiteLogo));
+      final title = tester.getRect(
+        find.descendant(
+          of: appleButton,
+          matching: find.text(strings.continueWithApple),
+        ),
+      );
+      // The file brings its own space, so the title follows it directly.
+      expect(title.left, closeTo(image.right, 0.01));
+      expect(title.center.dy, closeTo(button.center.dy, 0.5));
+      expect(
+        image.left - button.left,
+        closeTo(button.right - title.right, 0.01),
+      );
+    });
+
+    // The app itself lays every language out left to right today, Dari
+    // included. This holds the button ready for a right-to-left layout.
+    testWidgets('puts the logo on the leading side when the layout runs '
+        'right to left', (tester) async {
+      await tester.pumpWidget(
+        screen(_ScreenAuth(), textDirection: TextDirection.rtl),
+      );
+
+      final image = tester.getRect(logo(whiteLogo));
+      final title = tester.getRect(
+        find.descendant(
+          of: appleButton,
+          matching: find.text(strings.continueWithApple),
+        ),
+      );
+      expect(image.left, greaterThanOrEqualTo(title.right - 0.01));
+    });
+
+    testWidgets('comes before the e-mail form, with the documents above it', (
+      tester,
+    ) async {
+      await tester.pumpWidget(screen(_ScreenAuth()));
+
+      final notice = tester.getRect(find.byType(LegalConsentNotice));
+      final apple = tester.getRect(appleButton);
+      final google = tester.getRect(googleButton);
+      final email = tester.getRect(emailField);
+      expect(notice.bottom, lessThanOrEqualTo(apple.top));
+      expect(apple.bottom, lessThanOrEqualTo(google.top));
+      expect(google.bottom, lessThan(email.top));
+      // Apple asks for free space around its button: a tenth of its height.
+      expect(apple.top - notice.bottom, greaterThanOrEqualTo(4.4));
+      expect(google.top - apple.bottom, greaterThanOrEqualTo(4.4));
+    });
+
+    testWidgets('the e-mail form stays first where Apple is not offered', (
+      tester,
+    ) async {
+      await tester.pumpWidget(screen(_ScreenAuth(apple: false)));
+
+      final notice = tester.getRect(find.byType(LegalConsentNotice));
+      final email = tester.getRect(emailField);
+      final submit = tester.getRect(
+        find.widgetWithText(FilledButton, strings.signIn),
+      );
+      final google = tester.getRect(googleButton);
+      final guest = tester.getRect(
+        find.widgetWithText(OutlinedButton, strings.continueWithoutAccount),
+      );
+      expect(email.bottom, lessThan(notice.top));
+      expect(notice.bottom, lessThanOrEqualTo(submit.top));
+      expect(submit.bottom, lessThan(google.top));
+      expect(google.bottom, lessThanOrEqualTo(guest.top));
+    });
+
+    testWidgets('where the form comes first a failed Google sign-in is '
+        'reported above the documents', (tester) async {
+      final screenAuth = _ScreenAuth(apple: false)
+        ..onGoogle = () async =>
+            throw FirebaseAuthException(code: 'network-request-failed');
+      await tester.pumpWidget(screen(screenAuth));
+      await tester.ensureVisible(googleButton);
+      await tester.tap(googleButton);
+      await tester.pumpAndSettle();
+
+      final message = tester.getRect(
+        find.text(strings.networkErrorCheckConnection),
+      );
+      expect(message.top, greaterThan(tester.getRect(emailField).bottom));
+      expect(
+        message.bottom,
+        lessThanOrEqualTo(tester.getRect(find.byType(LegalConsentNotice)).top),
+      );
+    });
+
+    testWidgets(
+      'both buttons are on screen without scrolling on an iPhone SE',
+      (tester) async {
+        // 375 x 667 with a 20 point status bar. The test font is about twice
+        // as wide as a real one, so the texts above the buttons take more
+        // lines here than on a phone.
+        const size = Size(375, 667);
+        addTearDown(tester.view.reset);
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        tester.view.padding = const FakeViewPadding(top: 20);
+        for (final language in AppLanguage.values) {
+          final local = AppStrings(language);
+          await tester.pumpWidget(
+            MaterialApp(
+              home: AuthScreen(
+                key: ValueKey(language),
+                strings: local,
+                onContinueAsGuest: () {},
+                authService: _ScreenAuth(),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          for (final button in [
+            find.widgetWithText(FilledButton, local.continueWithApple),
+            find.widgetWithText(OutlinedButton, local.continueWithGoogle),
+          ]) {
+            final rect = tester.getRect(button);
+            expect(rect.top, greaterThanOrEqualTo(20), reason: '$language');
+            expect(
+              rect.bottom,
+              lessThanOrEqualTo(size.height),
+              reason: '$language',
+            );
+            expect(button.hitTestable(), findsOneWidget, reason: '$language');
+          }
+          expect(tester.takeException(), isNull, reason: '$language');
+        }
+      },
+    );
+
+    testWidgets('a failed Apple sign-in is reported next to the buttons', (
+      tester,
+    ) async {
+      final screenAuth = _ScreenAuth()
+        ..onApple = () async =>
+            throw FirebaseAuthException(code: 'network-request-failed');
+      await tester.pumpWidget(screen(screenAuth));
+      await tester.tap(appleButton);
+      await tester.pumpAndSettle();
+
+      final message = tester.getRect(
+        find.text(strings.networkErrorCheckConnection),
+      );
+      expect(
+        message.top,
+        greaterThanOrEqualTo(tester.getRect(googleButton).bottom),
+      );
+      expect(message.bottom, lessThan(tester.getRect(emailField).top));
+    });
+
+    testWidgets('Google shows its progress and its failure next to the '
+        'buttons too', (tester) async {
+      final pending = Completer<UserCredential?>();
+      final screenAuth = _ScreenAuth()..onGoogle = () => pending.future;
+      await tester.pumpWidget(screen(screenAuth));
+      await tester.tap(googleButton);
+      await tester.pump();
+
+      final progress = tester.getRect(find.byType(LinearProgressIndicator));
+      expect(
+        progress.top,
+        greaterThanOrEqualTo(tester.getRect(googleButton).bottom),
+      );
+      expect(progress.bottom, lessThan(tester.getRect(emailField).top));
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+
+      pending.completeError(
+        FirebaseAuthException(code: 'network-request-failed'),
+      );
+      await tester.pumpAndSettle();
+
+      final message = tester.getRect(
+        find.text(strings.networkErrorCheckConnection),
+      );
+      expect(
+        message.top,
+        greaterThanOrEqualTo(tester.getRect(googleButton).bottom),
+      );
+      expect(message.bottom, lessThan(tester.getRect(emailField).top));
+    });
+
+    for (final provider in ['Apple', 'Google']) {
+      // Answers the tapped button's sign-in when the test completes it.
+      Completer<UserCredential?> waitFor(_ScreenAuth screenAuth) {
+        final pending = Completer<UserCredential?>();
+        if (provider == 'Apple') {
+          screenAuth.onApple = () => pending.future;
+        } else {
+          screenAuth.onGoogle = () => pending.future;
+        }
+        return pending;
+      }
+
+      final button = provider == 'Apple' ? appleButton : googleButton;
+
+      testWidgets('a failed $provider sign-in below the edge of the screen '
+          'is brought into view', (tester) async {
+        // The screen ends just under the Google button, as it can on an
+        // iPhone held sideways: the buttons fit, the place under them does
+        // not.
+        addTearDown(tester.view.reset);
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(667, 200);
+        final screenAuth = _ScreenAuth();
+        final failing = waitFor(screenAuth);
+        await tester.pumpWidget(screen(screenAuth));
+        final edge = tester.getRect(googleButton).bottom + 2;
+        tester.view.physicalSize = Size(667, edge);
+        await tester.pump();
+        expect(button.hitTestable(), findsOneWidget);
+        expect(tester.getRect(googleButton).bottom, lessThan(edge));
+
+        await tester.tap(button);
+        // The moving line never lets the screen settle, so the scroll gets
+        // a fixed second instead.
+        await tester.pump();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        final progress = tester.getRect(find.byType(LinearProgressIndicator));
+        expect(progress.top, greaterThanOrEqualTo(0));
+        expect(progress.bottom, lessThanOrEqualTo(edge));
+
+        failing.completeError(
+          FirebaseAuthException(code: 'network-request-failed'),
+        );
+        await tester.pumpAndSettle();
+        final message = tester.getRect(
+          find.text(strings.networkErrorCheckConnection),
+        );
+        expect(message.top, greaterThanOrEqualTo(0));
+        expect(message.bottom, lessThanOrEqualTo(edge));
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('a failed $provider sign-in that is already in view does '
+          'not move the screen', (tester) async {
+        // There is room under the buttons for the line and the message, and
+        // the form below them still needs scrolling: nothing should move, or
+        // the two buttons would slide out of view on every tap.
+        addTearDown(tester.view.reset);
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(667, 200);
+        final screenAuth = _ScreenAuth();
+        final failing = waitFor(screenAuth);
+        await tester.pumpWidget(screen(screenAuth));
+        final edge = tester.getRect(googleButton).bottom + 120;
+        tester.view.physicalSize = Size(667, edge);
+        await tester.pump();
+        final position = Scrollable.of(tester.element(appleButton)).position;
+        expect(position.maxScrollExtent, greaterThan(0));
+        expect(position.pixels, 0);
+
+        await tester.tap(button);
+        await tester.pump();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        expect(
+          tester.getRect(find.byType(LinearProgressIndicator)).bottom,
+          lessThanOrEqualTo(edge),
+        );
+        expect(position.pixels, 0);
+
+        failing.completeError(
+          FirebaseAuthException(code: 'network-request-failed'),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          tester.getRect(find.text(strings.networkErrorCheckConnection)).bottom,
+          lessThanOrEqualTo(edge),
+        );
+        expect(position.pixels, 0);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('an e-mail sign-in after a failed Apple sign-in belongs to '
+        'the form again', (tester) async {
+      final pending = Completer<UserCredential>();
+      final screenAuth = _ScreenAuth();
+      screenAuth.onApple = () async =>
+          throw FirebaseAuthException(code: 'network-request-failed');
+      screenAuth.onEmail = () => pending.future;
+      await tester.pumpWidget(screen(screenAuth));
+      await tester.tap(appleButton);
+      await tester.pumpAndSettle();
+      expect(find.text(strings.networkErrorCheckConnection), findsOneWidget);
+
+      await tester.enterText(emailField, 'driver@example.test');
+      await tester.enterText(
+        find.widgetWithText(TextField, strings.password),
+        'not-the-password',
+      );
+      final submit = find.widgetWithText(FilledButton, strings.signIn);
+      await tester.ensureVisible(submit);
+      await tester.tap(submit);
+      await tester.pump();
+
+      // The form's button turns, the line by the Apple and Google buttons
+      // stays away and their old message is gone.
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(find.text(strings.networkErrorCheckConnection), findsNothing);
+
+      pending.completeError(FirebaseAuthException(code: 'wrong-password'));
+      await tester.pumpAndSettle();
+
+      final message = tester.getRect(find.text(strings.authWrongPassword));
+      expect(message.top, greaterThan(tester.getRect(emailField).bottom));
+      expect(message.bottom, lessThanOrEqualTo(tester.getRect(submit).top));
+    });
+
+    testWidgets('"Forgot password?" after a failed Apple sign-in is answered '
+        'by the form', (tester) async {
+      final screenAuth = _ScreenAuth();
+      screenAuth.onApple = () async =>
+          throw FirebaseAuthException(code: 'network-request-failed');
+      screenAuth.onReset = () async =>
+          throw FirebaseAuthException(code: 'user-not-found');
+      final forgot = find.widgetWithText(TextButton, strings.forgotPassword);
+      final submit = find.widgetWithText(FilledButton, strings.signIn);
+
+      Future<void> failWithApple() async {
+        await tester.ensureVisible(appleButton);
+        await tester.tap(appleButton);
+        await tester.pumpAndSettle();
+        expect(
+          tester.getRect(find.text(strings.networkErrorCheckConnection)).bottom,
+          lessThan(tester.getRect(emailField).top),
+        );
+      }
+
+      void expectByTheForm(String text) {
+        expect(find.text(strings.networkErrorCheckConnection), findsNothing);
+        final message = tester.getRect(find.text(text));
+        expect(message.top, greaterThan(tester.getRect(emailField).bottom));
+        expect(message.bottom, lessThanOrEqualTo(tester.getRect(submit).top));
+      }
+
+      await tester.pumpWidget(screen(screenAuth));
+
+      // With no address typed in.
+      await failWithApple();
+      await tester.ensureVisible(forgot);
+      await tester.tap(forgot);
+      await tester.pumpAndSettle();
+      expectByTheForm(strings.fillRequiredFields);
+
+      // With an address the request itself fails.
+      await failWithApple();
+      await tester.enterText(emailField, 'driver@example.test');
+      await tester.ensureVisible(forgot);
+      await tester.tap(forgot);
+      await tester.pumpAndSettle();
+      expectByTheForm(strings.authUserNotFound);
+    });
+
+    testWidgets('shows where the keyboard focus is', (tester) async {
+      await tester.pumpWidget(screen(_ScreenAuth()));
+      BorderSide ring() {
+        final surface = tester.widget<Material>(
+          find
+              .descendant(of: appleButton, matching: find.byType(Material))
+              .first,
+        );
+        return (surface.shape! as OutlinedBorder).side;
+      }
+
+      bool hasFocus() {
+        final button = tester.element(appleButton);
+        var inside = false;
+        FocusManager.instance.primaryFocus?.context?.visitAncestorElements((
+          element,
+        ) {
+          inside = element == button;
+          return !inside;
+        });
+        return inside;
+      }
+
+      expect(ring(), BorderSide.none);
+
+      for (var presses = 0; presses < 8 && !hasFocus(); presses++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+      }
+      expect(hasFocus(), isTrue);
+
+      // The highlight other buttons use would show the edges of the logo
+      // file, so the mark is a line around the button and outside it.
+      expect(ring().style, BorderStyle.solid);
+      expect(ring().width, greaterThanOrEqualTo(2));
+      expect(ring().strokeAlign, BorderSide.strokeAlignOutside);
+      expect(
+        ring().color,
+        Theme.of(tester.element(appleButton)).colorScheme.primary,
+      );
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(hasFocus(), isFalse);
+      expect(ring(), BorderSide.none);
+    });
+
+    testWidgets('a mistake in the form is still reported by the form', (
+      tester,
+    ) async {
+      final screenAuth = _ScreenAuth()
+        ..onApple = () async =>
+            throw FirebaseAuthException(code: 'network-request-failed');
+      await tester.pumpWidget(screen(screenAuth));
+      await tester.tap(appleButton);
+      await tester.pumpAndSettle();
+      final submit = find.widgetWithText(FilledButton, strings.signIn);
+      await tester.ensureVisible(submit);
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+
+      // The earlier message from the Apple button is gone.
+      expect(find.text(strings.networkErrorCheckConnection), findsNothing);
+      final message = tester.getRect(find.text(strings.fillRequiredFields));
+      expect(message.top, greaterThan(tester.getRect(emailField).bottom));
+      expect(message.bottom, lessThanOrEqualTo(tester.getRect(submit).top));
+    });
+
+    testWidgets('while it waits it shows progress by the buttons and keeps '
+        'Apple\'s colours', (tester) async {
+      final pending = Completer<UserCredential?>();
+      final screenAuth = _ScreenAuth()..onApple = () => pending.future;
+      await tester.pumpWidget(screen(screenAuth));
+      double opacity() => tester
+          .widget<Opacity>(
+            find
+                .ancestor(of: appleButton, matching: find.byType(Opacity))
+                .first,
+          )
+          .opacity;
+      expect(opacity(), 1);
+
+      await tester.tap(appleButton);
+      await tester.pump();
+
+      final progress = tester.getRect(find.byType(LinearProgressIndicator));
+      expect(
+        progress.top,
+        greaterThanOrEqualTo(tester.getRect(googleButton).bottom),
+      );
+      expect(progress.bottom, lessThan(tester.getRect(emailField).top));
+      // The form's own spinner belongs to the form.
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      // The logo file is black or white all the way through, so the button
+      // must not turn grey around it. The whole button fades instead.
+      final style = tester.widget<FilledButton>(appleButton).style!;
+      expect(
+        style.backgroundColor?.resolve({WidgetState.disabled}),
+        Colors.black,
+      );
+      expect(
+        style.foregroundColor?.resolve({WidgetState.disabled}),
+        Colors.white,
+      );
+      expect(
+        style.overlayColor?.resolve({WidgetState.pressed}),
+        Colors.transparent,
+      );
+      expect(opacity(), lessThan(1));
+
+      pending.complete(null);
+      await tester.pumpAndSettle();
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(opacity(), 1);
+    });
+
+    testWidgets('where the form comes first its button shows the progress', (
+      tester,
+    ) async {
+      final pending = Completer<UserCredential?>();
+      final screenAuth = _ScreenAuth(apple: false)
+        ..onGoogle = () => pending.future;
+      await tester.pumpWidget(screen(screenAuth));
+      await tester.ensureVisible(googleButton);
+      await tester.tap(googleButton);
+      await tester.pump();
+
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+
+      pending.complete(null);
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('the divider word is translated', (tester) async {
       await tester.pumpWidget(screen(_ScreenAuth()));
 
       expect(strings.orDivider, 'або');
       expect(find.text('або'), findsOneWidget);
       expect(find.text('or'), findsNothing);
     });
+  });
+
+  test('Apple\'s logo files are bundled unchanged at their three sizes', () {
+    // Pixel size, byte count and a checksum (32-bit FNV-1a) of Apple's
+    // medium left-aligned files. A file that was edited, compressed again or
+    // put in the place of another one no longer matches.
+    const files = {
+      'siwa_logo_white.png': (31, 44, 665, 0xbda42553),
+      '2.0x/siwa_logo_white.png': (62, 88, 1258, 0xa6b3b4f8),
+      '3.0x/siwa_logo_white.png': (93, 132, 1953, 0x26db25e7),
+      'siwa_logo_black.png': (31, 44, 675, 0x72637c2b),
+      '2.0x/siwa_logo_black.png': (62, 88, 1311, 0x7e6e74cb),
+      '3.0x/siwa_logo_black.png': (93, 132, 1977, 0x9b5711f4),
+    };
+    for (final MapEntry(key: name, value: expected) in files.entries) {
+      final bytes = File('assets/sign_in_with_apple/$name').readAsBytesSync();
+      final header = ByteData.sublistView(bytes, 16, 24);
+      var checksum = 0x811c9dc5;
+      for (final byte in bytes) {
+        checksum = ((checksum ^ byte) * 0x01000193) & 0xffffffff;
+      }
+      expect(
+        (header.getUint32(0), header.getUint32(4), bytes.length, checksum),
+        expected,
+        reason: name,
+      );
+    }
+  });
+
+  test('Apple\'s logo files are bundled into the iPhone app only', () {
+    // The button is offered on iPhone and iPad alone, so Android and the
+    // other builds leave Apple's artwork out. The folder is named once in
+    // pubspec.yaml, limited to iOS, and no copy sits in a shared folder.
+    final pubspec = File('pubspec.yaml').readAsStringSync();
+    expect('assets/sign_in_with_apple'.allMatches(pubspec), hasLength(1));
+    expect(
+      RegExp(
+        r'^ *- path: assets/sign_in_with_apple/\r?\n +platforms: \[ios\]\r?$',
+        multiLine: true,
+      ).hasMatch(pubspec),
+      isTrue,
+    );
+    expect(
+      RegExp(r'^ *- assets/\r?$', multiLine: true).hasMatch(pubspec),
+      isFalse,
+    );
+    final shared = Directory('assets/icons')
+        .listSync(recursive: true)
+        .whereType<File>()
+        .where((file) => file.uri.pathSegments.last.startsWith('siwa_'));
+    expect(shared, isEmpty);
   });
 
   test('the Apple button title is translated in every language', () {

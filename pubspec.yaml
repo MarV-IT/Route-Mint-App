@@ -109,6 +109,10 @@ flutter:
 
   assets:
     - assets/icons/
+    # Apple's logo files for the Sign in with Apple button. The button is
+    # offered on iPhone and iPad only, so other builds leave them out.
+    - path: assets/sign_in_with_apple/
+      platforms: [ios]
 
 flutter_launcher_icons:
   android: true

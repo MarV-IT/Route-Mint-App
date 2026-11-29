@@ -60,6 +60,17 @@ jobs:
       - name: Build APK
         run: flutter build apk --release --no-pub
 
+      # pubspec.yaml bundles Apple's logo files into the iOS app only.
+      - name: Check that Apple's logo files stay out of the APK
+        run: |
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          listing=$(unzip -l "$apk")
+          grep -q 'assets/flutter_assets/assets/icons/google_g.png' <<<"$listing" || { echo "The APK's file list does not show the app's own assets."; exit 1; }
+          if grep -iE 'siwa_logo|sign_in_with_apple' <<<"$listing"; then
+            echo "Apple's logo files must not be in an Android build."
+            exit 1
+          fi
+
   ios:
     name: Build iOS release (unsigned)
     runs-on: macos-15
@@ -88,3 +99,15 @@ jobs:
 
       - name: Build iOS app without signing credentials
         run: flutter build ios --release --no-codesign --no-pub
+
+      # The Sign in with Apple button draws these files; without them it
+      # would show no logo.
+      - name: Check that Apple's logo files are in the app
+        run: |
+          app=build/ios/iphoneos/Runner.app
+          dir=$(find "$app/" -type d -path '*/flutter_assets/assets/sign_in_with_apple' -print -quit)
+          test -n "$dir" || { echo "No flutter_assets/assets/sign_in_with_apple folder in $app"; exit 1; }
+          for file in siwa_logo_white.png siwa_logo_black.png 2.0x/siwa_logo_white.png 2.0x/siwa_logo_black.png 3.0x/siwa_logo_white.png 3.0x/siwa_logo_black.png; do
+            test -s "$dir/$file" || { echo "Missing in the app: $file"; exit 1; }
+          done
+          echo "Apple's six logo files are in $dir"
