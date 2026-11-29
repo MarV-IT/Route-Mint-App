@@ -460,4 +460,259 @@ void main() {
       }
     });
   });
+
+  group('what a store error writes to the debug log', () {
+    PurchaseFailure failureOf(
+      PurchasesErrorCode code, {
+      String? message = 'details',
+      Object? details,
+    }) => failureFromPlatformException(
+      PlatformException(
+        code: '${code.index}',
+        message: message,
+        details: details,
+      ),
+    );
+
+    test("iPhone: the store's own reason follows the SDK's code", () {
+      // As the plugin hands it over when the Apple Account sign-in fails
+      // and StoreKit reports an error rather than a cancellation.
+      final failure = failureOf(
+        PurchasesErrorCode.storeProblemError,
+        message: 'There was a problem with the App Store.',
+        details: <Object?, Object?>{
+          'code': 2,
+          'message': 'There was a problem with the App Store.',
+          'readableErrorCode': 'STORE_PROBLEM',
+          'readable_error_code': 'STORE_PROBLEM',
+          'underlyingErrorMessage':
+              'The operation couldn’t be completed. (AMSErrorDomain error 100.)',
+          'storeError': <Object?, Object?>{
+            'code': 100,
+            'domain': 'AMSErrorDomain',
+            'message': 'Authentication Failed',
+          },
+          'userCancelled': false,
+        },
+      );
+
+      expect(failure.kind, PurchaseFailureKind.store);
+      expect(
+        failure.detail,
+        'storeProblemError: There was a problem with the App Store. '
+        '| STORE_PROBLEM '
+        '| underlying: The operation couldn’t be completed. '
+        '(AMSErrorDomain error 100.) '
+        '| store: AMSErrorDomain 100 Authentication Failed',
+      );
+      // The Pro screen prints the failure itself.
+      expect(
+        '$failure',
+        contains('store: AMSErrorDomain 100 Authentication Failed'),
+      );
+    });
+
+    test('an underlying message that repeats the store error is said once', () {
+      final failure = failureOf(
+        PurchasesErrorCode.storeProblemError,
+        details: <Object?, Object?>{
+          'underlyingErrorMessage': 'Cannot connect to iTunes Store',
+          'storeError': <Object?, Object?>{
+            'code': 0,
+            'domain': 'SKErrorDomain',
+            'message': 'Cannot connect to iTunes Store',
+          },
+        },
+      );
+      expect(
+        failure.detail,
+        'storeProblemError: details '
+        '| store: SKErrorDomain 0 Cannot connect to iTunes Store',
+      );
+    });
+
+    test('Android, which passes no store error, gives the underlying '
+        'message', () {
+      final failure = failureOf(
+        PurchasesErrorCode.storeProblemError,
+        details: <Object?, Object?>{
+          'readableErrorCode': 'StoreProblemError',
+          'underlyingErrorMessage':
+              'Error when purchasing. Response code: SERVICE_UNAVAILABLE',
+          'userCancelled': false,
+        },
+      );
+      expect(
+        failure.detail,
+        'storeProblemError: details | StoreProblemError '
+        '| underlying: Error when purchasing. '
+        'Response code: SERVICE_UNAVAILABLE',
+      );
+    });
+
+    test('a cancelled purchase has no reason to add, only its code', () {
+      // StoreKit reports a failed Apple Account sign-in as a cancellation,
+      // and the SDK then passes on no underlying error at all.
+      final failure = failureOf(
+        PurchasesErrorCode.purchaseCancelledError,
+        message: 'Purchase was cancelled.',
+        details: <Object?, Object?>{
+          'code': 1,
+          'message': 'Purchase was cancelled.',
+          'readableErrorCode': 'PURCHASE_CANCELLED',
+          'readable_error_code': 'PURCHASE_CANCELLED',
+          'underlyingErrorMessage': '',
+          'userCancelled': true,
+        },
+      );
+      expect(failure.kind, PurchaseFailureKind.cancelled);
+      expect(
+        failure.detail,
+        'purchaseCancelledError: Purchase was cancelled. | PURCHASE_CANCELLED',
+      );
+    });
+
+    test('without details it reads as it always did', () {
+      for (final details in <Object?>[
+        null,
+        'text',
+        42,
+        ['a', 'list'],
+        <Object?, Object?>{},
+      ]) {
+        expect(
+          failureOf(PurchasesErrorCode.networkError, details: details).detail,
+          'networkError: details',
+          reason: '$details',
+        );
+      }
+      expect(
+        failureFromPlatformException(PlatformException(code: 'x')).detail,
+        'unknownError: null',
+      );
+    });
+
+    test('only the named fields are read: a receipt, a customer record or '
+        'an account never reach the log', () {
+      const account = 'k3Jf9sQ2xLpA7mNc1VbT5yHd8wZe';
+      final failure = failureOf(
+        PurchasesErrorCode.invalidReceiptError,
+        message: 'The receipt is not valid.',
+        details: <Object?, Object?>{
+          'readableErrorCode': 'INVALID_RECEIPT',
+          'underlyingErrorMessage': <Object?, Object?>{'appUserID': account},
+          'receipt': 'MIIUVQYJKoZIhvcNAQcCoIIURjCCFEICAQExCzAJ',
+          'appUserID': account,
+          'customerInfo': <Object?, Object?>{'originalAppUserId': account},
+          'storeError': <Object?, Object?>{
+            'code': 3,
+            'domain': 'SKErrorDomain',
+            'message': 'Unknown error',
+            'userInfo': <Object?, Object?>{'account': 'driver@example.com'},
+          },
+        },
+      );
+      expect(
+        failure.detail,
+        'invalidReceiptError: The receipt is not valid. | INVALID_RECEIPT '
+        '| store: SKErrorDomain 3 Unknown error',
+      );
+      for (final secret in [account, 'MIIUV', 'example.com']) {
+        expect(failure.detail, isNot(contains(secret)), reason: secret);
+      }
+    });
+
+    test('an address, an account or a token inside a message is struck '
+        'out, and ordinary words are kept', () {
+      final failure = failureOf(
+        PurchasesErrorCode.storeProblemError,
+        message: 'Sign in failed for driver@example.com',
+        details: <Object?, Object?>{
+          'readableErrorCode': 'PRODUCT_NOT_AVAILABLE_FOR_PURCHASE',
+          'underlyingErrorMessage':
+              'No subscriber k3Jf9sQ2xLpA7mNc1VbT5yHd8wZe for transaction '
+              '2000000123456789',
+          'storeError': <Object?, Object?>{
+            'code': -5000,
+            'domain': 'AMSServerErrorDomain',
+            'message':
+                'Rejected eyJhbGciOiJFUzI1NiIsIng1YyI6WyJNSUlF'
+                '.eyJ0cmFuc2FjdGlvbklkIjoiMjAwMDAw at +15551234567',
+          },
+        },
+      );
+      expect(
+        failure.detail,
+        'storeProblemError: Sign in failed for <e-mail> '
+        '| PRODUCT_NOT_AVAILABLE_FOR_PURCHASE '
+        '| underlying: No subscriber <hidden> for transaction <hidden> '
+        '| store: AMSServerErrorDomain -5000 '
+        'Rejected <hidden>.<hidden> at <hidden>',
+      );
+    });
+
+    test('a long message over several lines becomes one short line', () {
+      final detail = failureOf(
+        PurchasesErrorCode.storeProblemError,
+        message: 'first line\n  second line\t${'word ' * 200}',
+      ).detail!;
+      expect(detail, startsWith('storeProblemError: first line second line '));
+      expect(detail, isNot(contains('\n')));
+      expect(detail, endsWith('…'));
+      expect(detail.length, lessThan(300));
+    });
+
+    test('details of an unexpected shape never crash the app', () {
+      for (final details in <Object?>[
+        <Object?, Object?>{'storeError': 'text'},
+        <Object?, Object?>{'storeError': <Object?, Object?>{}},
+        <Object?, Object?>{
+          'storeError': <Object?, Object?>{'message': 7, 'code': 'x'},
+        },
+        <Object?, Object?>{'readableErrorCode': 7, 1: 2},
+        <Object?, Object?>{
+          'underlyingErrorMessage': ['a', 'list'],
+        },
+      ]) {
+        expect(
+          failureOf(PurchasesErrorCode.storeProblemError, details: details),
+          isA<PurchaseFailure>().having(
+            (failure) => failure.detail,
+            'detail',
+            startsWith('storeProblemError: details'),
+          ),
+          reason: '$details',
+        );
+      }
+    });
+  });
+
+  group('an error that does not come from the store SDK', () {
+    test('may have followed a payment after a purchase or a restore, and '
+        'only then', () {
+      final error = StateError('answer could not be read');
+      expect(
+        failureFromUnexpectedError(error, confirmsPurchase: true).kind,
+        PurchaseFailureKind.unconfirmed,
+      );
+      expect(
+        failureFromUnexpectedError(error).kind,
+        PurchaseFailureKind.unknown,
+      );
+    });
+
+    test('is named in the debug log, without what it may quote', () {
+      expect(
+        failureFromUnexpectedError(
+          StateError('answer could not be read'),
+        ).detail,
+        'unexpected StateError: Bad state: answer could not be read',
+      );
+      final quoting = failureFromUnexpectedError(
+        const FormatException('Unexpected character', 'driver@example.com'),
+      ).detail!;
+      expect(quoting, startsWith('unexpected FormatException: '));
+      expect(quoting, isNot(contains('example.com')));
+    });
+  });
 }

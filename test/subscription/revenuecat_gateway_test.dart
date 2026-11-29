@@ -66,9 +66,14 @@ void main() {
   /// Every native method called, in order.
   late List<String> asked;
 
+  /// What a native method answers instead of its usual answer, by method
+  /// name: for answers the plugin cannot read.
+  late Map<String, Object?> answers;
+
   setUp(() {
     failures = {};
     asked = [];
+    answers = {};
     gateway = RevenueCatGateway(apiKey: 'test', entitlementId: 'pro');
     messenger.setMockMethodCallHandler(channel, (call) async {
       asked.add(call.method);
@@ -76,6 +81,7 @@ void main() {
       if (failure != null) {
         throw PlatformException(code: '${failure.index}', message: 'details');
       }
+      if (answers.containsKey(call.method)) return answers[call.method];
       return switch (call.method) {
         'getOfferings' => _offerings,
         'getCustomerInfo' => _customer,
@@ -173,5 +179,88 @@ void main() {
         reason: code.name,
       );
     }
+  });
+
+  group('an answer the plugin cannot read', () {
+    test('after a purchase the payment may have been taken: unconfirmed, '
+        'and never an error of another kind', () async {
+      final plan = (await gateway.plans()).single;
+      final unreadable = <Object?>[
+        // Nothing at all.
+        null,
+        // The customer record without the transaction.
+        const <String, Object?>{'customerInfo': _customer},
+        'not a purchase',
+      ];
+      for (final answer in unreadable) {
+        answers['purchasePackage'] = answer;
+        await expectLater(
+          gateway.purchase(plan),
+          throwsA(
+            isA<PurchaseFailure>()
+                .having((f) => f.kind, 'kind', PurchaseFailureKind.unconfirmed)
+                .having((f) => f.detail, 'detail', startsWith('unexpected ')),
+          ),
+          reason: '$answer',
+        );
+      }
+      // The store was asked every time, so each may have been paid for.
+      expect(
+        asked.where((method) => method == 'purchasePackage'),
+        hasLength(unreadable.length),
+      );
+    });
+
+    test('after a restore it is unconfirmed too', () async {
+      answers['restorePurchases'] = 'not a customer';
+      await expectLater(
+        gateway.restore(),
+        failsAs(PurchaseFailureKind.unconfirmed),
+      );
+    });
+
+    test('takes no payment while connecting, loading plans or reading the '
+        'state', () async {
+      answers
+        ..['isConfigured'] = 'not a yes or no'
+        ..['getOfferings'] = 'not an offering'
+        ..['getCustomerInfo'] = 'not a customer';
+      await expectLater(
+        gateway.start('user'),
+        failsAs(PurchaseFailureKind.unknown),
+      );
+      await expectLater(gateway.plans(), failsAs(PurchaseFailureKind.unknown));
+      await expectLater(
+        gateway.currentState(),
+        failsAs(PurchaseFailureKind.unknown),
+      );
+      await expectLater(
+        gateway.confirmedState(),
+        failsAs(PurchaseFailureKind.unknown),
+      );
+    });
+  });
+
+  test('a plan that is no longer on offer fails before the store is asked, '
+      'so nothing was paid', () async {
+    await expectLater(
+      gateway.purchase(
+        const SubscriptionPlan(
+          id: r'$rc_annual',
+          period: PlanPeriod.annual,
+          priceText: r'$39.99',
+          price: 39.99,
+          currencyCode: 'USD',
+        ),
+      ),
+      failsAs(PurchaseFailureKind.store),
+    );
+    expect(asked, isEmpty);
+  });
+
+  test('a build without the native SDK fails as a store problem, with no '
+      'payment to confirm', () async {
+    messenger.setMockMethodCallHandler(channel, null);
+    await expectLater(gateway.restore(), failsAs(PurchaseFailureKind.store));
   });
 }

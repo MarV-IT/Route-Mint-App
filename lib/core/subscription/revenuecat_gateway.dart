@@ -149,6 +149,8 @@ class RevenueCatGateway implements PurchaseGateway {
   }) async {
     try {
       return await call();
+    } on PurchaseFailure {
+      rethrow;
     } on PlatformException catch (error) {
       throw failureFromPlatformException(
         error,
@@ -156,6 +158,11 @@ class RevenueCatGateway implements PurchaseGateway {
       );
     } on MissingPluginException catch (error) {
       throw PurchaseFailure(PurchaseFailureKind.store, '$error');
+    } catch (error, stackTrace) {
+      Error.throwWithStackTrace(
+        failureFromUnexpectedError(error, confirmsPurchase: confirmsPurchase),
+        stackTrace,
+      );
     }
   }
 }
@@ -288,7 +295,85 @@ PurchaseFailure failureFromPlatformException(
     PurchasesErrorCode.purchaseInvalidError => PurchaseFailureKind.store,
     _ => PurchaseFailureKind.unknown,
   };
-  return PurchaseFailure(kind, '${code.name}: ${error.message}');
+  return PurchaseFailure(kind, _logDetail(code, error));
+}
+
+/// For what a store call throws that is not the store SDK's own error: in
+/// practice an answer from the native side that the plugin could not read.
+///
+/// [confirmsPurchase] is for a purchase or a restore. The plugin reads the
+/// answer only once the native call is over, so the store may have taken
+/// the payment by then, and nothing may invite a second one. Anywhere else
+/// no payment was involved.
+PurchaseFailure failureFromUnexpectedError(
+  Object error, {
+  bool confirmsPurchase = false,
+}) => PurchaseFailure(
+  confirmsPurchase
+      ? PurchaseFailureKind.unconfirmed
+      : PurchaseFailureKind.unknown,
+  'unexpected ${error.runtimeType}: ${_logSafe('$error')}',
+);
+
+/// The log line for a failed store call: the SDK's code and message, then
+/// the store's own reason when the plugin passed one on.
+///
+/// Only the fields named here are read out of [PlatformException.details].
+/// Whatever else the plugin puts there, now or later, stays out of the log.
+String _logDetail(PurchasesErrorCode code, PlatformException error) {
+  final parts = ['${code.name}: ${_logSafe(error.message)}'];
+  final details = error.details;
+  if (details is! Map) return parts.single;
+
+  final readable = _logSafe(details['readableErrorCode']);
+  if (readable != null) parts.add(readable);
+
+  // iOS only: the first error below RevenueCat's own, as a rule StoreKit's.
+  final store = details['storeError'];
+  final storeMessage = store is Map ? _logSafe(store['message']) : null;
+  final underlying = _logSafe(details['underlyingErrorMessage']);
+  // Often the same error as the store's: its message is said once.
+  if (underlying != null && underlying != storeMessage) {
+    parts.add('underlying: $underlying');
+  }
+  if (store is Map) {
+    final reason = [
+      _logSafe(store['domain']),
+      _logSafe(store['code']),
+      storeMessage,
+    ].nonNulls.join(' ');
+    if (reason.isNotEmpty) parts.add('store: $reason');
+  }
+  return parts.join(' | ');
+}
+
+const _logValueLimit = 240;
+final _whitespace = RegExp(r'\s+');
+final _emailAddress = RegExp(r'[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+');
+
+/// Letters and digits in a run too long to be a word or an error code: an
+/// account or transaction identifier, a token, a piece of a receipt.
+final _opaqueRun = RegExp(r'[A-Za-z0-9+/=_-]{12,}');
+final _digit = RegExp(r'\d');
+
+/// [value] as one short line that may be printed, or null when there is
+/// nothing to print. The stores word their messages freely, so e-mail
+/// addresses and anything that looks like an identifier or a token are
+/// struck out, and values that are not text or a number are left out.
+String? _logSafe(Object? value) {
+  if (value is! String && value is! num) return null;
+  final text = '$value'
+      .replaceAll(_whitespace, ' ')
+      .trim()
+      .replaceAll(_emailAddress, '<e-mail>')
+      .replaceAllMapped(
+        _opaqueRun,
+        (run) => _digit.hasMatch(run[0]!) ? '<hidden>' : run[0]!,
+      );
+  if (text.isEmpty) return null;
+  return text.length > _logValueLimit
+      ? '${text.substring(0, _logValueLimit)}…'
+      : text;
 }
 
 DateTime? _date(String? value) =>

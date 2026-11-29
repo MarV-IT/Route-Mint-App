@@ -4,9 +4,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:purchases_flutter/purchases_flutter.dart'
+    show PurchasesErrorCode;
 import 'package:route_mint_app/app/app.dart';
 import 'package:route_mint_app/core/localization/app_strings.dart';
 import 'package:route_mint_app/core/storage/account_data_store.dart';
+import 'package:route_mint_app/core/subscription/revenuecat_gateway.dart';
 import 'package:route_mint_app/core/subscription/subscription_controller.dart';
 import 'package:route_mint_app/core/subscription/subscription_models.dart';
 import 'package:route_mint_app/features/subscription/go_pro_screen.dart';
@@ -14,6 +17,38 @@ import 'package:route_mint_app/features/subscription/subscription_text.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fakes.dart';
+
+/// A controller that can break in the app itself, before any store is
+/// asked: what the screen then gets is not a [PurchaseFailure].
+class _BreakableController extends SubscriptionController {
+  _BreakableController(FakeGateway gateway)
+    : super(
+        gateway: gateway,
+        clock: () => checkedAt,
+        refreshRetryDelays: const [],
+      );
+
+  /// Thrown by every call the screen makes, for as long as it is set.
+  Object? breaksWith;
+
+  Future<T> _orBreak<T>(Future<T> Function() call) {
+    final error = breaksWith;
+    return error == null ? call() : Future<T>.error(error);
+  }
+
+  @override
+  Future<List<SubscriptionPlan>> loadPlans() => _orBreak(super.loadPlans);
+
+  @override
+  Future<void> purchase(SubscriptionPlan plan) =>
+      _orBreak(() => super.purchase(plan));
+
+  @override
+  Future<bool> restore() => _orBreak(super.restore);
+
+  @override
+  Future<void> presentOfferCodeSheet() => _orBreak(super.presentOfferCodeSheet);
+}
 
 void main() {
   const uk = AppStrings(AppLanguage.ukrainian);
@@ -80,6 +115,28 @@ void main() {
     } else {
       await tester.pump();
     }
+  }
+
+  /// A controller for the same store that a test can break before the
+  /// store is asked. Disposed when the test ends.
+  _BreakableController breakable() {
+    final controller = _BreakableController(gateway);
+    addTearDown(controller.dispose);
+    return controller;
+  }
+
+  /// Runs [body] and returns what it wrote to the debug log. The log is
+  /// put back before the test ends, which a widget test insists on.
+  Future<List<String>> debugLogOf(Future<void> Function() body) async {
+    final printed = <String>[];
+    final original = debugPrint;
+    debugPrint = (message, {wrapWidth}) => printed.add('$message');
+    try {
+      await body();
+    } finally {
+      debugPrint = original;
+    }
+    return printed;
   }
 
   group('before payments are switched on', () {
@@ -301,6 +358,22 @@ void main() {
       expect(find.text(r'$39.99 / рік'), findsOneWidget);
     });
 
+    testWidgets('plans that fail to load with an error that does not come '
+        'from the store can be retried too', (tester) async {
+      final broken = breakable()..breaksWith = StateError('not the store');
+      await open(tester, controller: broken);
+
+      expect(tester.takeException(), isNull);
+      // Not left waiting for an answer that will never come.
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.text(uk.plansLoadFailed), findsOneWidget);
+
+      broken.breaksWith = null;
+      await tester.tap(find.text(uk.retry));
+      await tester.pumpAndSettle();
+      expect(find.text(r'$39.99 / рік'), findsOneWidget);
+    });
+
     testWidgets('a store with nothing on sale says so', (tester) async {
       gateway.offered = const [];
       await open(tester);
@@ -454,6 +527,80 @@ void main() {
       });
     }
 
+    testWidgets('an error that does not come from the store is reported '
+        'too: nothing was paid, so it asks to try again', (tester) async {
+      final broken = breakable();
+      await open(tester, controller: broken);
+      broken.breaksWith = StateError('not the store');
+
+      final printed = await debugLogOf(() async {
+        await tester.tap(find.text(uk.startFreeTrial));
+        await tester.pumpAndSettle();
+      });
+
+      expect(tester.takeException(), isNull);
+      expect(find.text(uk.purchaseFailed), findsOneWidget);
+      // The store was never asked, so there is no payment to protect.
+      expect(
+        gateway.calls.where((call) => call.startsWith('purchase')),
+        isEmpty,
+      );
+      expect(broken.isPremium, isFalse);
+      // The paywall is usable again.
+      expect(
+        tester.widget<FilledButton>(find.byType(FilledButton).last).onPressed,
+        isNotNull,
+      );
+      expect(
+        printed,
+        contains(
+          startsWith(
+            '[GoPro] purchase failed: unexpected StateError: '
+            'Bad state: not the store',
+          ),
+        ),
+      );
+    });
+
+    testWidgets('the debug log of a failed purchase carries the reason the '
+        'store gave, and the customer sees only the usual words', (
+      tester,
+    ) async {
+      gateway.purchaseFailure = failureFromPlatformException(
+        PlatformException(
+          code: '${PurchasesErrorCode.storeProblemError.index}',
+          message: 'There was a problem with the App Store.',
+          details: const <Object?, Object?>{
+            'readableErrorCode': 'STORE_PROBLEM',
+            'underlyingErrorMessage':
+                'The operation couldn’t be completed. '
+                '(AMSErrorDomain error 100.)',
+            'storeError': <Object?, Object?>{
+              'code': 100,
+              'domain': 'AMSErrorDomain',
+              'message': 'Authentication Failed',
+            },
+            'userCancelled': false,
+          },
+        ),
+        confirmsPurchase: true,
+      );
+      await open(tester);
+
+      final printed = await debugLogOf(() async {
+        await tester.tap(find.text(uk.startFreeTrial));
+        await tester.pumpAndSettle();
+      });
+
+      final line = printed.singleWhere(
+        (line) => line.startsWith('[GoPro] purchase failed:'),
+      );
+      expect(line, contains('storeProblemError'));
+      expect(line, contains('store: AMSErrorDomain 100 Authentication Failed'));
+      expect(find.text(uk.purchaseFailed), findsOneWidget);
+      expect(find.textContaining('AMSErrorDomain'), findsNothing);
+    });
+
     testWidgets('a payment the store took but could not confirm turns Pro on '
         'by itself, without a second purchase', (tester) async {
       gateway.purchaseFailure = const PurchaseFailure(
@@ -585,6 +732,26 @@ void main() {
       await tester.tap(find.text(uk.restorePurchase));
       await tester.pumpAndSettle();
       expect(find.text(uk.plansUnavailable), findsOneWidget);
+    });
+
+    testWidgets('an error that does not come from the store asks to try '
+        'later as well', (tester) async {
+      final broken = breakable();
+      await open(tester, controller: broken);
+      broken.breaksWith = StateError('not the store');
+      await tester.tap(find.text(uk.restorePurchase));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text(uk.plansUnavailable), findsOneWidget);
+      expect(
+        tester
+            .widget<TextButton>(
+              find.widgetWithText(TextButton, uk.restorePurchase),
+            )
+            .onPressed,
+        isNotNull,
+      );
     });
   });
 
@@ -1018,6 +1185,22 @@ void main() {
       );
     });
 
+    testWidgets('Android: an error that does not come from the store, in '
+        'the look after the return, stays silent too', (tester) async {
+      final broken = breakable();
+      await open(tester, controller: broken);
+      await leaveForGooglePlay(tester);
+      broken.breaksWith = StateError('not the store');
+      await comeBack(tester);
+
+      expect(tester.takeException(), isNull);
+      expect(find.byType(SnackBar), findsNothing);
+      expect(
+        tester.widget<FilledButton>(find.byType(FilledButton).last).onPressed,
+        isNotNull,
+      );
+    });
+
     testWidgets('Android: when Google Play does not open, that is said and '
         'nothing is looked for on the next return', (tester) async {
       opens = false;
@@ -1136,6 +1319,21 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
 
       expect(find.text(uk.networkErrorCheckConnection), findsOneWidget);
+    });
+
+    testWidgets('iPhone: an error that does not come from the store is '
+        'reported as well', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      final broken = breakable();
+      await open(tester, controller: broken);
+      broken.breaksWith = StateError('not the store');
+      await tester.tap(find.text(uk.havePromoCode));
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      debugDefaultTargetPlatformOverride = null;
+
+      expect(tester.takeException(), isNull);
+      expect(find.text(uk.plansUnavailable), findsOneWidget);
     });
 
     testWidgets('a subscription started by a code switches the screen over', (

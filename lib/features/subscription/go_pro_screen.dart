@@ -114,6 +114,10 @@ class _GoProScreenState extends State<GoProScreen> with WidgetsBindingObserver {
     } on PurchaseFailure catch (failure) {
       if (kDebugMode) debugPrint('[GoPro] plans failed: $failure');
       if (mounted) setState(() => _plansFailed = true);
+    } catch (error, stackTrace) {
+      // Whatever went wrong, a spinner that never ends is no answer.
+      _logUnexpected('plans', error, stackTrace);
+      if (mounted) setState(() => _plansFailed = true);
     }
   }
 
@@ -149,6 +153,13 @@ class _GoProScreenState extends State<GoProScreen> with WidgetsBindingObserver {
         PurchaseFailureKind.unknown => s.purchaseFailed,
       };
       if (message != null) _say(message);
+    } catch (error, stackTrace) {
+      // Not the store's answer. Its own failures arrive as a PurchaseFailure,
+      // and so does anything that goes wrong once the store has been asked,
+      // as "unconfirmed". What is left broke in the app before that, with
+      // nothing paid, so asking to try again is honest.
+      _logUnexpected('purchase', error, stackTrace);
+      if (mounted) _say(s.purchaseFailed);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -177,6 +188,9 @@ class _GoProScreenState extends State<GoProScreen> with WidgetsBindingObserver {
         PurchaseFailureKind.unconfirmed => s.restoreUnconfirmed,
         _ => s.plansUnavailable,
       });
+    } catch (error, stackTrace) {
+      _logUnexpected('restore', error, stackTrace);
+      if (mounted && !quiet) _say(s.plansUnavailable);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -197,6 +211,9 @@ class _GoProScreenState extends State<GoProScreen> with WidgetsBindingObserver {
               ? s.networkErrorCheckConnection
               : s.plansUnavailable,
         );
+      } catch (error, stackTrace) {
+        _logUnexpected('offer code', error, stackTrace);
+        if (mounted) _say(s.plansUnavailable);
       }
       return;
     }
@@ -230,6 +247,17 @@ class _GoProScreenState extends State<GoProScreen> with WidgetsBindingObserver {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  /// For an error that is not a [PurchaseFailure]: the screen still says
+  /// that [what] failed, and a debug build prints what it was and where.
+  void _logUnexpected(String what, Object error, StackTrace stackTrace) {
+    if (!kDebugMode) return;
+    debugPrintStack(
+      label: '[GoPro] $what failed: unexpected ${error.runtimeType}: $error',
+      stackTrace: stackTrace,
+      maxFrames: 12,
+    );
   }
 
   /// The store this device buys from, for the cancellation wording.
