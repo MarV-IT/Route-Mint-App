@@ -56,7 +56,7 @@ class ProLockedCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                _ProBadge(strings: strings),
+                ProBadge(strings: strings),
               ],
             ),
             const SizedBox(height: 8),
@@ -79,8 +79,9 @@ class ProLockedCard extends StatelessWidget {
   }
 }
 
-class _ProBadge extends StatelessWidget {
-  const _ProBadge({required this.strings});
+/// The small "Pro" mark next to something that needs the subscription.
+class ProBadge extends StatelessWidget {
+  const ProBadge({super.key, required this.strings});
 
   final AppStrings strings;
 

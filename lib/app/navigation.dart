@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../core/backup/cloud_backup_service.dart';
 import '../core/localization/app_strings.dart';
 import '../core/location/auto_trip_detection_service.dart';
 import '../core/location/geolocator_tracking_provider.dart';
@@ -27,6 +28,9 @@ class MainNavigationScreen extends StatefulWidget {
   final ValueChanged<int> onSelectedIndexChanged;
   final AppStrings strings;
 
+  /// Handed to Home, which otherwise makes its own; see [RouteMintApp].
+  final CloudBackupService? homeCloudBackupService;
+
   const MainNavigationScreen({
     super.key,
     required this.unit,
@@ -39,6 +43,7 @@ class MainNavigationScreen extends StatefulWidget {
     required this.selectedIndex,
     required this.onSelectedIndexChanged,
     required this.strings,
+    this.homeCloudBackupService,
   });
 
   @override
@@ -116,6 +121,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         onReviewTrips: _navigateToTripsForReview,
         onCheckPermissions: _openPermissionCheck,
         onOpenFuelLog: _openFuelLog,
+        cloudBackupService: widget.homeCloudBackupService,
       ),
       TripsScreen(
         strings: strings,

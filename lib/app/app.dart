@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import '../core/auth/account_session_service.dart';
+import '../core/auth/auth_service.dart';
 import '../core/backup/cloud_backup_service.dart';
 import '../core/backup/daily_cloud_backup_service.dart';
 import '../core/localization/app_strings.dart';
@@ -49,6 +50,8 @@ class RouteMintApp extends StatefulWidget {
     this.accountSession,
     this.subscription,
     this.preferencesFactory,
+    this.authService,
+    this.homeCloudBackupService,
   });
 
   final AccountSessionService? accountSession;
@@ -56,6 +59,12 @@ class RouteMintApp extends StatefulWidget {
   /// Defaults to the app-wide controller; tests pass their own.
   final SubscriptionController? subscription;
   final PreferencesService Function(AccountDataScope)? preferencesFactory;
+
+  /// What the sign-in gate and Home ask about the account and its backup.
+  /// Both default to the real services, which need Firebase; tests that go
+  /// past onboarding pass ones that do not.
+  final AuthService? authService;
+  final CloudBackupService? homeCloudBackupService;
 
   @override
   State<RouteMintApp> createState() => _RouteMintAppState();
@@ -387,14 +396,19 @@ class _RouteMintAppState extends State<RouteMintApp>
     _scheduleDailyCloudBackup(updated);
   }
 
-  void _changePreferences(UserPreferences changed) {
+  /// [reloadData] builds the main screen anew, so every tab reads its data
+  /// again; that also drops what the user had chosen on the open tab and
+  /// not saved, such as the period of a report. A change that touches no
+  /// stored data leaves it off: the tabs take the new preferences as they
+  /// are.
+  void _changePreferences(UserPreferences changed, {bool reloadData = true}) {
     // Pro is decided by the store, or by the rule for a build without one,
     // whichever copy of the preferences a screen was working with.
     final updated = _subscription.applyTo(changed);
     setState(() {
       _preferences = updated;
       _selectedLanguage = updated.language;
-      _dataRefreshKey++;
+      if (reloadData) _dataRefreshKey++;
     });
     _prefsService.savePreferences(updated);
     _scheduleDailyCloudBackup(updated);
@@ -420,8 +434,10 @@ class _RouteMintAppState extends State<RouteMintApp>
     if (!mounted || prefs == null || _loadingAccount) return;
     final updated = _subscription.applyTo(prefs);
     if (identical(updated, prefs)) return;
-    // Pro features switch on or off at once, wherever the user is.
-    _changePreferences(updated);
+    // Pro features switch on or off at once, wherever the user is, and the
+    // tab they are on stays as they left it: buying Pro from Reports must
+    // not put the report back to its default period.
+    _changePreferences(updated, reloadData: false);
     // Detection that stopped, or was not restored, for want of Pro comes
     // back with it. Without Pro this call restores nothing.
     _restoreAutoDetection(updated, retryIfBusy: true);
@@ -538,6 +554,7 @@ class _RouteMintAppState extends State<RouteMintApp>
     final guidePending = !_preferences!.featureGuideCompleted;
     return AuthGate(
       strings: strings,
+      authService: widget.authService,
       child: guidePending
           ? FeatureGuideScreen(
               strings: strings,
@@ -589,6 +606,7 @@ class _RouteMintAppState extends State<RouteMintApp>
                 onSelectedIndexChanged: (index) =>
                     setState(() => _selectedNavigationIndex = index),
                 strings: strings,
+                homeCloudBackupService: widget.homeCloudBackupService,
               ),
             ),
     );

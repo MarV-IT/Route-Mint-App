@@ -8,17 +8,25 @@ import 'auth_screen.dart';
 /// Routes to [child] when the user is authenticated or has chosen guest mode.
 /// Routes to [AuthScreen] otherwise.
 class AuthGate extends StatefulWidget {
-  const AuthGate({super.key, required this.strings, required this.child});
+  const AuthGate({
+    super.key,
+    required this.strings,
+    required this.child,
+    this.authService,
+  });
 
   final AppStrings strings;
   final Widget child;
+
+  /// Defaults to the real service; tests pass one that needs no Firebase.
+  final AuthService? authService;
 
   @override
   State<AuthGate> createState() => _AuthGateState();
 }
 
 class _AuthGateState extends State<AuthGate> {
-  final _authService = AuthService();
+  late final AuthService _authService = widget.authService ?? AuthService();
   bool _guestMode = false;
   bool _isRestoringSession = true;
   bool _sessionExpected = false;

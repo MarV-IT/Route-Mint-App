@@ -45,6 +45,8 @@ class _SetupChecklistCard extends StatelessWidget {
     required this.autoDetectionDone,
     required this.workShiftDone,
     required this.cloudBackupDone,
+    required this.autoDetectionNeedsPro,
+    required this.cloudBackupNeedsPro,
   });
 
   final AppStrings strings;
@@ -54,15 +56,23 @@ class _SetupChecklistCard extends StatelessWidget {
   final bool workShiftDone;
   final bool cloudBackupDone;
 
+  /// The step cannot be done on the user's current plan; it is marked Pro.
+  final bool autoDetectionNeedsPro;
+  final bool cloudBackupNeedsPro;
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final items = [
-      (strings.checklistChooseCountry, countryDone),
-      (strings.checklistAddVehicle, vehicleDone),
-      (strings.checklistEnableAutoDetection, autoDetectionDone),
-      (strings.checklistAddWorkShift, workShiftDone),
-      (strings.checklistCloudBackup, cloudBackupDone),
+      (strings.checklistChooseCountry, countryDone, false),
+      (strings.checklistAddVehicle, vehicleDone, false),
+      (
+        strings.checklistEnableAutoDetection,
+        autoDetectionDone,
+        autoDetectionNeedsPro,
+      ),
+      (strings.checklistAddWorkShift, workShiftDone, false),
+      (strings.checklistCloudBackup, cloudBackupDone, cloudBackupNeedsPro),
     ];
 
     return Card(
@@ -86,7 +96,12 @@ class _SetupChecklistCard extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             for (final item in items) ...[
-              _ChecklistRow(label: item.$1, isDone: item.$2),
+              _ChecklistRow(
+                strings: strings,
+                label: item.$1,
+                isDone: item.$2,
+                needsPro: item.$3,
+              ),
               if (item != items.last) const SizedBox(height: 8),
             ],
           ],
@@ -97,10 +112,17 @@ class _SetupChecklistCard extends StatelessWidget {
 }
 
 class _ChecklistRow extends StatelessWidget {
-  const _ChecklistRow({required this.label, required this.isDone});
+  const _ChecklistRow({
+    required this.strings,
+    required this.label,
+    required this.isDone,
+    required this.needsPro,
+  });
 
+  final AppStrings strings;
   final String label;
   final bool isDone;
+  final bool needsPro;
 
   @override
   Widget build(BuildContext context) {
@@ -116,6 +138,7 @@ class _ChecklistRow extends StatelessWidget {
         Expanded(
           child: Text(label, style: Theme.of(context).textTheme.bodyMedium),
         ),
+        if (needsPro) ...[const SizedBox(width: 8), ProBadge(strings: strings)],
       ],
     );
   }
@@ -636,12 +659,18 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
   bool get _vehicleChecklistDone =>
       widget.preferences.vehicleDescription != null;
 
-  bool get _setupChecklistComplete =>
-      _countryChecklistDone &&
-      _vehicleChecklistDone &&
-      widget.preferences.autoTripDetectionEnabled &&
-      _hasWorkShift &&
-      _hasCloudBackup;
+  /// The two steps that need Pro count only for someone who has it. Without
+  /// Pro they cannot be done, and the card would stay on Home for ever; when
+  /// Pro arrives the card comes back with them.
+  bool get _setupChecklistComplete {
+    final entitlements = EntitlementService(widget.preferences);
+    return _countryChecklistDone &&
+        _vehicleChecklistDone &&
+        _hasWorkShift &&
+        (!entitlements.canUseAutoDetection ||
+            widget.preferences.autoTripDetectionEnabled) &&
+        (!entitlements.canUseCloudBackup || _hasCloudBackup);
+  }
 
   // The setting outlives Pro, but the warning is about detection that runs.
   bool get _shouldShowTrackingSetupWarning =>
@@ -1029,6 +1058,8 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
               autoDetectionDone: widget.preferences.autoTripDetectionEnabled,
               workShiftDone: _hasWorkShift,
               cloudBackupDone: _hasCloudBackup,
+              autoDetectionNeedsPro: !entitlements.canUseAutoDetection,
+              cloudBackupNeedsPro: !entitlements.canUseCloudBackup,
             ),
           ],
           if (_isWeeklyOdometerReminderDue) ...[

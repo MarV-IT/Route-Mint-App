@@ -44,6 +44,9 @@ class ProfileScreen extends StatefulWidget {
   /// Defaults to the app-wide controller; tests pass their own.
   final SubscriptionController? subscription;
 
+  /// Defaults to the real service; tests pass one that needs no Firebase.
+  final AuthService? authService;
+
   const ProfileScreen({
     super.key,
     required this.strings,
@@ -54,6 +57,7 @@ class ProfileScreen extends StatefulWidget {
     required this.onLanguageChanged,
     required this.onPreferencesChanged,
     this.subscription,
+    this.authService,
   });
 
   @override
@@ -85,7 +89,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   final _backupService = BackupService();
   final _cloudBackupService = CloudBackupService();
   final _prefsService = PreferencesService();
-  final _authService = AuthService();
+  late final AuthService _authService = widget.authService ?? AuthService();
   final _accountDeletionService = AccountDeletionService();
   late final SubscriptionController _subscription =
       widget.subscription ?? appSubscription;
@@ -1542,7 +1546,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         contentPadding: EdgeInsets.zero,
                         leading: const Icon(Icons.apps_outlined),
                         title: Text(appName),
-                        subtitle: Text(s.testerBuild),
+                        // Only a build made with a RevenueCat Test Store
+                        // key is a test build: its payments are not real.
+                        // A store build must not call itself one.
+                        subtitle: _subscription.isTestStore
+                            ? Text(s.testerBuild)
+                            : null,
                       ),
                       ListTile(
                         contentPadding: EdgeInsets.zero,
