@@ -395,7 +395,7 @@ void main() {
           latitude: 0,
           longitude: 0.0030,
           accuracyMeters: 10,
-          timestamp: start.add(const Duration(seconds: 224)),
+          timestamp: start.add(const Duration(seconds: 218)),
         ),
       );
       await Future<void>.delayed(Duration.zero);

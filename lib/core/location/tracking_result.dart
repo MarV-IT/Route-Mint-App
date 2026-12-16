@@ -35,6 +35,19 @@ class TrackingPoint {
       accuracyMeters >= 0 &&
       accuracyMeters <= maxAccuracyMeters;
 
+  /// A trip records a position every three seconds. iPhones report one every
+  /// second, and Android can send them closer together than asked, so the
+  /// ones in between are left out. The limit is a little under three seconds,
+  /// so that a position that comes a fraction of a second early still counts.
+  static const Duration recordingSpacing = Duration(milliseconds: 2500);
+
+  /// Whether this point comes at least [spacing] after [previous]. One that the
+  /// phone sends late or twice does not.
+  bool isDueAfter(
+    TrackingPoint previous, [
+    Duration spacing = recordingSpacing,
+  ]) => timestamp.difference(previous.timestamp) >= spacing;
+
   Map<String, dynamic> toJson() => {
     'latitude': latitude,
     'longitude': longitude,
@@ -92,6 +105,12 @@ class TrackingResult {
   // Ignore tiny GPS jitter while keeping dense enough points to follow turns.
   // The route simplifier also collapses short back-and-forth drift while parked.
   static const double defaultMinimumSegmentDistanceMeters = 5;
+  static const double _maxDriftMeters = 50;
+  // Two positions about eight seconds apart that are closer together than this
+  // come from a phone at rest. A car gets further even at 10 km/h. Positions
+  // closer in time say nothing: in three seconds a car at 20 km/h covers less.
+  static const double _maxRestMeters = 20;
+  static const Duration _restTime = Duration(seconds: 7);
 
   static TrackingResult? fromPoints(
     Iterable<TrackingPoint> points, {
@@ -100,11 +119,12 @@ class TrackingResult {
     double minimumSegmentDistanceMeters = defaultMinimumSegmentDistanceMeters,
     int? rawPointCountOverride,
     int? droppedPointCountOverride,
-    // Distance already travelled but no longer represented in [points],
-    // because older points were dropped to cap memory use. Without it a long
-    // trip would report only the distance of the tail it still holds.
+    // Distance that [points] no longer shows, because [thinOut] straightened
+    // a long route to cap memory use.
     double carriedDistanceKm = 0,
     DateTime? startedAtOverride,
+    // The gaps in a route thinned by [thinOut] say nothing about GPS.
+    int? maxGapSecondsOverride,
   }) {
     final rawPoints = points.toList(growable: false);
     final validPoints = rawPoints
@@ -138,7 +158,7 @@ class TrackingResult {
       droppedPointCount:
           droppedPointCountOverride ?? rawPoints.length - validPoints.length,
       averageAccuracyMeters: _averageAccuracy(validPoints),
-      maxGapSeconds: _maxGapSeconds(validPoints),
+      maxGapSeconds: maxGapSecondsOverride ?? largestGapSeconds(validPoints),
     );
   }
 
@@ -151,10 +171,23 @@ class TrackingResult {
     }
 
     final simplified = <TrackingPoint>[points.first];
+    final takenBack = <TrackingPoint>[];
+    // The last position at least [_restTime] before the current one.
+    var earlier = 0;
     for (var i = 1; i < points.length; i++) {
       final point = points[i];
+      while (earlier + 1 < i &&
+          point.timestamp.difference(points[earlier + 1].timestamp) >=
+              _restTime) {
+        earlier++;
+      }
       final segmentMeters = distanceBetweenKm(simplified.last, point) * 1000;
       if (segmentMeters < minimumSegmentDistanceMeters) {
+        // A parked phone can jump from place to place and back again. It rests
+        // at each of them, and a car on its way back does not.
+        if (distanceBetweenKm(points[earlier], point) * 1000 < _maxRestMeters) {
+          takenBack.clear();
+        }
         continue;
       }
 
@@ -162,14 +195,52 @@ class TrackingResult {
         final previousAnchor = simplified[simplified.length - 2];
         final backtrackMeters = distanceBetweenKm(previousAnchor, point) * 1000;
         if (backtrackMeters < minimumSegmentDistanceMeters) {
-          simplified.removeLast();
-          continue;
+          takenBack.add(simplified.removeLast());
+          // The turning point alone may be a wrong position, and the places
+          // after it drift. Further back than that, the car is returning along
+          // the same road, and both ways count.
+          if (takenBack.length < 2 ||
+              distanceBetweenKm(takenBack[1], point) * 1000 < _maxDriftMeters) {
+            continue;
+          }
+          simplified.addAll(takenBack.reversed);
         }
       }
 
+      takenBack.clear();
       simplified.add(point);
     }
     return List<TrackingPoint>.unmodifiable(simplified);
+  }
+
+  /// Makes room in a route that has reached its limit. At least half of the
+  /// points go, evenly over the whole trip: the first one has to stay, because
+  /// it gives the trip its start address. Returns the distance in km that this
+  /// straightens away, for the caller to add to the final mileage.
+  static double thinOut(
+    List<TrackingPoint> points, {
+    required double minimumSegmentDistanceMeters,
+  }) {
+    if (points.length < 3) return 0;
+    double length() => calculateDistanceKm(
+      points,
+      minimumSegmentDistanceMeters: minimumSegmentDistanceMeters,
+    );
+
+    final before = length();
+    final last = points.last;
+    var kept = points.first;
+    final duration = last.timestamp.difference(kept.timestamp);
+    final spacing = duration ~/ (points.length ~/ 2);
+    points.retainWhere((point) {
+      final keep =
+          identical(point, kept) ||
+          identical(point, last) ||
+          point.timestamp.difference(kept.timestamp) >= spacing;
+      if (keep) kept = point;
+      return keep;
+    });
+    return before - length();
   }
 
   static double calculateDistanceKm(
@@ -221,7 +292,7 @@ class TrackingResult {
     return total / points.length;
   }
 
-  static int _maxGapSeconds(List<TrackingPoint> points) {
+  static int largestGapSeconds(List<TrackingPoint> points) {
     if (points.length < 2) return 0;
     var maxGap = 0;
     for (var i = 1; i < points.length; i++) {

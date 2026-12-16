@@ -24,7 +24,7 @@ void main() {
       pointStreamFactory: () => controller.stream,
     );
     await service.startTracking();
-    final points = List.generate(2200, point);
+    final points = List.generate(2200, (index) => point(index * 8));
     for (final point in points) {
       controller.add(point);
     }

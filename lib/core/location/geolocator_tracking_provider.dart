@@ -1,4 +1,7 @@
-import 'dart:io' show Platform;
+import 'dart:ui' show channelBuffers;
+
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:geolocator/geolocator.dart';
 import '../../features/trips/models/trip.dart';
 import '../../features/trips/services/trip_service.dart';
@@ -110,14 +113,14 @@ Future<TrackingPoint?> _geolocatorCurrentPosition() async {
 }
 
 LocationSettings _currentPositionSettings() {
-  if (Platform.isAndroid) {
+  if (defaultTargetPlatform == TargetPlatform.android) {
     return AndroidSettings(
       accuracy: LocationAccuracy.bestForNavigation,
       distanceFilter: 0,
       timeLimit: const Duration(seconds: 15),
     );
   }
-  if (Platform.isIOS) {
+  if (defaultTargetPlatform == TargetPlatform.iOS) {
     return AppleSettings(
       accuracy: LocationAccuracy.bestForNavigation,
       timeLimit: const Duration(seconds: 15),
@@ -142,9 +145,36 @@ AppleSettings _appleStreamSettings({required int distanceFilter}) =>
       pauseLocationUpdatesAutomatically: false,
     );
 
+/// Positions from the plugin as points of a trip.
+///
+/// When location is switched off in the phone's settings, the Android plugin
+/// reports an error. Once location is back on, positions come again: with
+/// Google services from the same request, otherwise because the app asks for
+/// one every eight seconds. That is a pause, not the end of the trip.
+Stream<TrackingPoint> _trackingPoints(LocationSettings settings) {
+  // A position can still be on its way when a trip is stopped. Flutter would
+  // keep it and hand it to the next trip as its first point, hours later.
+  for (final phone in ['android', 'apple']) {
+    channelBuffers.resize('flutter.baseflow.com/geolocator_updates_$phone', 0);
+  }
+  return Geolocator.getPositionStream(locationSettings: settings)
+      .handleError(
+        (Object _) {},
+        test: (error) => error is LocationServiceDisabledException,
+      )
+      .map(
+        (pos) => TrackingPoint(
+          latitude: pos.latitude,
+          longitude: pos.longitude,
+          accuracyMeters: pos.accuracy,
+          timestamp: pos.timestamp,
+        ),
+      );
+}
+
 Stream<TrackingPoint> geolocatorMonitoringStream() {
   final LocationSettings settings;
-  if (Platform.isAndroid) {
+  if (defaultTargetPlatform == TargetPlatform.android) {
     settings = AndroidSettings(
       accuracy: LocationAccuracy.bestForNavigation,
       distanceFilter: 5,
@@ -153,11 +183,15 @@ Stream<TrackingPoint> geolocatorMonitoringStream() {
         notificationTitle: 'MarV Route is watching for trips',
         notificationText:
             'Trip detection is active. A notification is shown while monitoring.',
-        enableWakeLock: true,
+        // Android wakes the phone for each position by itself. Asking for a
+        // lock without the WAKE_LOCK permission stops the plugin halfway: GPS
+        // and this notification are on, but no position reaches the app and
+        // nothing can switch them off again.
+        enableWakeLock: false,
         setOngoing: true,
       ),
     );
-  } else if (Platform.isIOS) {
+  } else if (defaultTargetPlatform == TargetPlatform.iOS) {
     settings = _appleStreamSettings(distanceFilter: 5);
   } else {
     settings = const LocationSettings(
@@ -165,34 +199,28 @@ Stream<TrackingPoint> geolocatorMonitoringStream() {
       distanceFilter: 5,
     );
   }
-  return Geolocator.getPositionStream(locationSettings: settings).map(
-    (pos) => TrackingPoint(
-      latitude: pos.latitude,
-      longitude: pos.longitude,
-      accuracyMeters: pos.accuracy,
-      timestamp: pos.timestamp,
-    ),
-  );
+  return _trackingPoints(settings);
 }
 
 Stream<TrackingPoint> geolocatorTrackingStream() {
   final LocationSettings settings;
-  if (Platform.isAndroid) {
+  if (defaultTargetPlatform == TargetPlatform.android) {
     // AndroidSettings starts a foreground service so tracking continues
     // while the screen is off. The notification is dismissed automatically
     // when the stream subscription is cancelled (Stop Tracking).
     settings = AndroidSettings(
       accuracy: LocationAccuracy.bestForNavigation,
       distanceFilter: 3,
-      intervalDuration: const Duration(seconds: 2),
+      // A trip records a position every three seconds, as detection does.
+      intervalDuration: const Duration(seconds: 3),
       foregroundNotificationConfig: const ForegroundNotificationConfig(
         notificationTitle: 'MarV Route is tracking your trip',
         notificationText: 'Tracking continues while your screen is off.',
-        enableWakeLock: true,
+        enableWakeLock: false, // as in geolocatorMonitoringStream
         setOngoing: true,
       ),
     );
-  } else if (Platform.isIOS) {
+  } else if (defaultTargetPlatform == TargetPlatform.iOS) {
     settings = _appleStreamSettings(distanceFilter: 3);
   } else {
     settings = const LocationSettings(
@@ -200,12 +228,5 @@ Stream<TrackingPoint> geolocatorTrackingStream() {
       distanceFilter: 5,
     );
   }
-  return Geolocator.getPositionStream(locationSettings: settings).map(
-    (pos) => TrackingPoint(
-      latitude: pos.latitude,
-      longitude: pos.longitude,
-      accuracyMeters: pos.accuracy,
-      timestamp: pos.timestamp,
-    ),
-  );
+  return _trackingPoints(settings);
 }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
@@ -34,7 +35,7 @@ class ForegroundTripTrackingService {
   int _rawPointCount = 0;
   int _droppedPointCount = 0;
   double _carriedDistanceKm = 0;
-  DateTime? _startedAt;
+  int _maxGapSeconds = 0;
   int _session = 0;
   Future<bool>? _starting;
   Future<(TrackingResult?, TrackingFailureReason?)>? _stopping;
@@ -106,7 +107,7 @@ class ForegroundTripTrackingService {
     _rawPointCount = 0;
     _droppedPointCount = 0;
     _carriedDistanceKm = 0;
-    _startedAt = null;
+    _maxGapSeconds = 0;
     activeRouteNotifier.value = const [];
     final session = ++_session;
 
@@ -116,7 +117,7 @@ class ForegroundTripTrackingService {
     try {
       _subscription = factory().listen(
         (point) {
-          if (session == _session && isTracking) _recordPoint(point);
+          if (session == _session && isTracking) _recordIfDue(point);
         },
         onError: (Object error, StackTrace stackTrace) {
           if (kDebugMode) {
@@ -143,7 +144,7 @@ class ForegroundTripTrackingService {
         final initial = await positionProvider();
         if (session != _session || !isTracking) return false;
         if (initial != null) {
-          _recordPoint(initial);
+          _recordIfDue(initial);
         }
       } catch (e) {
         // Initial position failure is non-fatal; the stream will still
@@ -212,7 +213,7 @@ class ForegroundTripTrackingService {
       rawPointCountOverride: _rawPointCount,
       droppedPointCountOverride: _droppedPointCount,
       carriedDistanceKm: _carriedDistanceKm,
-      startedAtOverride: _startedAt,
+      maxGapSecondsOverride: _maxGapSeconds,
     );
 
     TrackingFailureReason? reason;
@@ -277,7 +278,7 @@ class ForegroundTripTrackingService {
     try {
       final point = await provider();
       if (point == null || session != _session || !isTracking) return;
-      _recordPoint(point);
+      _recordIfDue(point);
     } catch (e) {
       if (kDebugMode) {
         debugPrint(
@@ -289,21 +290,28 @@ class ForegroundTripTrackingService {
     }
   }
 
+  void _recordIfDue(TrackingPoint point) {
+    if (_points.isEmpty || point.isDueAfter(_points.last)) _recordPoint(point);
+  }
+
   void _recordPoint(TrackingPoint point) {
     _rawPointCount++;
     if (point.isAccurateEnough(maxAccuracyMeters) &&
         (_points.isEmpty || point.timestamp.isAfter(_points.last.timestamp))) {
-      _startedAt ??= point.timestamp;
+      if (_points.isNotEmpty) {
+        _maxGapSeconds = math.max(
+          _maxGapSeconds,
+          point.timestamp.difference(_points.last.timestamp).inSeconds,
+        );
+      }
       _points.add(point);
       hasPendingTripNotifier.value = true;
       if (_points.length > _maxStoredPoints) {
-        final removeCount = _maxStoredPoints ~/ 4;
-        _carriedDistanceKm += TrackingResult.calculateDistanceKm(
-          _points.sublist(0, removeCount + 1),
+        _carriedDistanceKm += TrackingResult.thinOut(
+          _points,
           minimumSegmentDistanceMeters:
               TrackingResult.defaultMinimumSegmentDistanceMeters,
         );
-        _points.removeRange(0, removeCount);
       }
       activeRouteNotifier.value = List<TrackingPoint>.unmodifiable(_points);
       if (kDebugMode) {

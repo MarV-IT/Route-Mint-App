@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
@@ -44,20 +45,29 @@ class AutoTripDetectionService {
       350; // B: cumulative path in window
   static const double _startSpeedKmh = 15.0; // C: instant speed trigger
   static const int _startConsecutivePoints = 3; // N consecutive fast points
+  // These were set for positions about eight seconds apart, and detection
+  // still looks at no more of them than that. Looking at every one, a wrong
+  // position for a few seconds would be enough to start a trip.
+  static const Duration _startPointSpacing = Duration(seconds: 7);
 
   // Stop detection: save the active trip after 3 minutes without meaningful
   // movement, then resume monitoring for the next trip.
   static const int _stopTimeoutSeconds = 180; // 3-min idle → stop
   static const double _stopMovementThresholdMeters =
       100; // meaningful move resets idle
+  // A jump away from where the car was that comes straight back within this
+  // time was a wrong position or a few of them. Otherwise each would start
+  // the three minutes over while the car stands.
+  static const int _moveConfirmSeconds = 15;
 
   static const double _minimumAutoTripDistanceKm = 0.5;
   static const double _autoRouteSegmentMeters = 30;
   static const double _liveMapSegmentMeters = 75;
   static const int _stationaryRouteFreezeSeconds = 45;
 
-  // Runtime caps and polling fallback. Polling keeps detection working when
-  // Android does not deliver position stream events while monitoring.
+  // Runtime caps and polling. The position stream is silent while the phone
+  // stands still. Without the polled positions a parked car's trip would not
+  // end in time.
   static const int _maxTrackingPoints = 2000;
   static const int _positionPollingSeconds = 8;
   // Monitoring buffer trimmed by time: keep last (window + 1 min headroom).
@@ -88,19 +98,35 @@ class AutoTripDetectionService {
   Future<bool>? _finishingTrip;
   Future<bool>? _recovering;
   bool _changingAccount = false;
+  // Every position of the last few minutes, for the start of the trip, and the
+  // ones among them that detection looked at.
   final List<TrackingPoint> _monitoringBuffer = [];
+  final List<TrackingPoint> _startPoints = [];
   int _consecutiveSpeedCount = 0;
+  // The last position looked at. While the car stands, not all are recorded.
+  TrackingPoint? _lastPosition;
 
   // ── Tracking phase ──────────────────────────────────────────────────────
   final List<TrackingPoint> _trackingPoints = [];
   DateTime? _lastMovementTime;
   TrackingPoint? _lastMovementPoint;
+  // Until the last moves are confirmed: where and since when the car was
+  // before them, when the first of them came, and the positions since then
+  // that wait for it, because the car had stood.
+  TrackingPoint? _movedFrom;
+  DateTime? _movedFromTime;
+  DateTime? _movedAt;
+  bool _holdingMoves = false;
+  final List<TrackingPoint> _sinceMove = [];
   int _tripRawPointCount = 0;
   int _tripDroppedPointCount = 0;
-  // Distance of points already dropped from _trackingPoints, and when the
-  // trip actually began — both survive buffer trimming.
+  // Distance that thinning straightened out of _trackingPoints, and when the
+  // trip actually began.
   double _carriedDistanceKm = 0;
   DateTime? _tripStartedAt;
+  // The longest wait for a position so far, and up to the last recorded one.
+  int _maxGapSeconds = 0;
+  int _tripMaxGapSeconds = 0;
   DateTime? _lastCheckpointAt;
 
   // ── Services ────────────────────────────────────────────────────────────
@@ -300,6 +326,8 @@ class AutoTripDetectionService {
           : AutoStopOutcome.noMovement;
     }
 
+    // A jump just before this that has not come back yet is left out, as a
+    // wrong position most likely: the car does not jump when it drives off.
     final saved = await _finishTrip();
     _resetAll();
     return saved ? AutoStopOutcome.tripSaved : AutoStopOutcome.noMovement;
@@ -308,13 +336,17 @@ class AutoTripDetectionService {
   // ── Monitoring stream handler ───────────────────────────────────────────
 
   void _onPositionPoint(TrackingPoint point) {
-    final points = state == AutoDetectionState.tracking
-        ? _trackingPoints
-        : _monitoringBuffer;
-    // Current-position polling can finish after a newer stream fix, and both
-    // mobile platforms can deliver the same cached fix more than once.
-    if (points.isNotEmpty && !point.timestamp.isAfter(points.last.timestamp)) {
-      return;
+    final last = _lastPosition;
+    if (last != null && !point.isDueAfter(last)) {
+      // While the car stands its positions are not recorded, and one of them
+      // may carry the phone's clock, which can be ahead of the satellites'.
+      // It must not hold up the positions after it.
+      final recorded = _trackingPoints.lastOrNull;
+      if (recorded == null ||
+          !point.isDueAfter(recorded) ||
+          !last.isDueAfter(point)) {
+        return;
+      }
     }
     switch (state) {
       case AutoDetectionState.monitoring:
@@ -340,6 +372,7 @@ class AutoTripDetectionService {
       return;
     }
 
+    _lastPosition = point;
     _monitoringBuffer.add(point);
 
     // Time-based trim: keep only the last (window + headroom) seconds.
@@ -359,6 +392,13 @@ class AutoTripDetectionService {
       );
     }
 
+    final lookedAt = _startPoints.lastOrNull;
+    if (lookedAt != null && !point.isDueAfter(lookedAt, _startPointSpacing)) {
+      return;
+    }
+    _startPoints
+      ..add(point)
+      ..removeWhere((p) => p.timestamp.isBefore(cutoff));
     if (_shouldStartTrip(point)) {
       _transitionToTracking();
     }
@@ -368,7 +408,7 @@ class AutoTripDetectionService {
     final windowCutoff = latest.timestamp.subtract(
       const Duration(seconds: _startWindowSeconds),
     );
-    final window = _monitoringBuffer
+    final window = _startPoints
         .where((p) => !p.timestamp.isBefore(windowCutoff))
         .toList(growable: false);
     final startQualityWindow = window
@@ -551,34 +591,137 @@ class AutoTripDetectionService {
       return;
     }
 
-    final prev = _lastMovementPoint;
-    if (prev != null && _lastMovementTime != null) {
-      final meters = TrackingResult.distanceBetweenKm(prev, point) * 1000;
-      final idleSec = point.timestamp.difference(_lastMovementTime!).inSeconds;
-      if (idleSec >= _stationaryRouteFreezeSeconds &&
-          meters < _stopMovementThresholdMeters) {
-        if (kDebugMode) {
-          debugPrint(
-            '[AutoDetection] stationary GPS drift suppressed - '
-            'idle=${idleSec}s, drift=${meters.toStringAsFixed(0)} m',
-          );
-        }
-        if (idleSec >= _stopTimeoutSeconds) {
-          if (kDebugMode) {
-            debugPrint(
-              '[AutoDetection] stop condition met - '
-              'idle for ${idleSec}s',
-            );
-          }
-          _autoStopTrip();
-        }
-        return;
+    // Jumps that come straight back to where the car was were wrong
+    // positions. The car has made the others, once one of them is a while old.
+    final from = _movedFrom;
+    final movedAt = _movedAt;
+    var backFromRecordedMove = false;
+    if (from != null &&
+        TrackingResult.distanceBetweenKm(from, point) * 1000 <
+            _stopMovementThresholdMeters) {
+      if (kDebugMode) {
+        debugPrint(
+          '[AutoDetection] wrong move ignored — '
+          '${_sinceMove.length} positions left out',
+        );
       }
+      backFromRecordedMove = !_holdingMoves;
+      _lastMovementPoint = from;
+      _lastMovementTime = _movedFromTime;
+      _clearMoves();
+    } else if (movedAt != null &&
+        point.timestamp.difference(movedAt).inSeconds >= _moveConfirmSeconds) {
+      _confirmMoves();
     }
 
+    final last = _lastPosition;
+    if (last != null) {
+      _maxGapSeconds = math.max(
+        _maxGapSeconds,
+        point.timestamp.difference(last.timestamp).inSeconds,
+      );
+    }
+    _lastPosition = point;
+    // A car gets that far from its last position only at speed. A phone at
+    // rest does when it reports a wrong position.
+    final jumped =
+        last != null &&
+        TrackingResult.distanceBetweenKm(last, point) * 1000 >=
+            _stopMovementThresholdMeters;
+
+    final prev = _lastMovementPoint;
+    final prevTime = _lastMovementTime;
+    if (prev == null || prevTime == null) {
+      _lastMovementTime = point.timestamp;
+      _lastMovementPoint = point;
+      _keepTrackingPoint(point);
+      return;
+    }
+
+    final meters = TrackingResult.distanceBetweenKm(prev, point) * 1000;
+    final idleSec = point.timestamp.difference(prevTime).inSeconds;
+    if (meters >= _stopMovementThresholdMeters) {
+      if (_movedAt == null && jumped) {
+        _movedFrom = prev;
+        _movedFromTime = prevTime;
+        _movedAt = point.timestamp;
+        // Once the car has stood, its route waits for the move to be real.
+        _holdingMoves = idleSec >= _stationaryRouteFreezeSeconds;
+      }
+      _lastMovementTime = point.timestamp;
+      _lastMovementPoint = point;
+      _keepTrackingPoint(point);
+      if (kDebugMode) {
+        debugPrint(
+          '[AutoDetection] idle timer reset — '
+          'moved ${meters.toStringAsFixed(0)} m',
+        );
+      }
+      return;
+    }
+
+    if (idleSec < _stationaryRouteFreezeSeconds) {
+      _keepTrackingPoint(point);
+      if (kDebugMode) {
+        debugPrint(
+          '[AutoDetection] stationary for ${idleSec}s '
+          '(timeout=${_stopTimeoutSeconds}s, '
+          'last move=${meters.toStringAsFixed(0)} m)',
+        );
+      }
+      return;
+    }
+    // The wrong positions just recorded need the way back in the route, which
+    // leaves them out of the distance then. Not one from after the trip,
+    // when the phone had no position for minutes.
+    if (backFromRecordedMove && idleSec < _stopTimeoutSeconds) {
+      _recordTrackingPoint(point);
+    }
+    if (kDebugMode) {
+      debugPrint(
+        '[AutoDetection] stationary GPS drift suppressed - '
+        'idle=${idleSec}s, drift=${meters.toStringAsFixed(0)} m',
+      );
+    }
+    if (idleSec >= _stopTimeoutSeconds) {
+      if (kDebugMode) {
+        debugPrint(
+          '[AutoDetection] stop condition met - '
+          'idle for ${idleSec}s',
+        );
+      }
+      _autoStopTrip(); // fire-and-forget; state guard prevents re-entry
+    }
+  }
+
+  /// Records [point] now, or once the move before it is confirmed.
+  void _keepTrackingPoint(TrackingPoint point) {
+    if (_movedAt != null && _holdingMoves) {
+      _sinceMove.add(point);
+    } else {
+      _recordTrackingPoint(point);
+    }
+  }
+
+  void _confirmMoves() {
+    final waiting = List<TrackingPoint>.of(_sinceMove);
+    _clearMoves();
+    waiting.forEach(_recordTrackingPoint);
+  }
+
+  void _clearMoves() {
+    _movedFrom = null;
+    _movedFromTime = null;
+    _movedAt = null;
+    _holdingMoves = false;
+    _sinceMove.clear();
+  }
+
+  void _recordTrackingPoint(TrackingPoint point) {
     _trackingPoints.add(point);
+    _tripMaxGapSeconds = _maxGapSeconds;
     if (_trackingPoints.length > _maxTrackingPoints) {
-      _dropOldestPoints();
+      _makeRoomForPoints();
     }
     _publishActiveRoute();
     unawaited(_checkpointIfDue());
@@ -590,69 +733,22 @@ class AutoTripDetectionService {
         'accuracy=${point.accuracyMeters.toStringAsFixed(1)} m',
       );
     }
-
-    // Update movement timestamp when meaningful displacement occurs.
-    if (prev != null) {
-      final meters = TrackingResult.distanceBetweenKm(prev, point) * 1000;
-      if (meters >= _stopMovementThresholdMeters) {
-        _lastMovementTime = point.timestamp;
-        _lastMovementPoint = point;
-        if (kDebugMode) {
-          debugPrint(
-            '[AutoDetection] idle timer reset — '
-            'moved ${meters.toStringAsFixed(0)} m',
-          );
-        }
-      } else if (kDebugMode && _lastMovementTime != null) {
-        final idleSec = point.timestamp
-            .difference(_lastMovementTime!)
-            .inSeconds;
-        debugPrint(
-          '[AutoDetection] stationary for ${idleSec}s '
-          '(timeout=${_stopTimeoutSeconds}s, '
-          'last move=${meters.toStringAsFixed(0)} m)',
-        );
-      }
-    } else {
-      _lastMovementTime = point.timestamp;
-      _lastMovementPoint = point;
-    }
-
-    final lastMove = _lastMovementTime;
-    if (lastMove != null) {
-      final idleSec = point.timestamp.difference(lastMove).inSeconds;
-      if (idleSec >= _stopTimeoutSeconds) {
-        if (kDebugMode) {
-          debugPrint(
-            '[AutoDetection] stop condition met — '
-            'idle for ${idleSec}s',
-          );
-        }
-        _autoStopTrip(); // fire-and-forget; state guard prevents re-entry
-      }
-    }
   }
 
-  /// Frees the oldest points once the buffer is full, banking the distance
-  /// they covered first.
+  /// Thins the route once the buffer is full, banking the distance this
+  /// straightens away.
   ///
-  /// The buffer holds roughly 10 km at the rate GPS fixes arrive, so a long
-  /// delivery block overruns it many times. Dropping the points outright used
-  /// to drop their mileage with them and report only the tail of the trip.
-  void _dropOldestPoints() {
-    final removeCount = _maxTrackingPoints ~/ 4;
-    // Includes the first point that survives, so the seam between the dropped
-    // stretch and the kept one is counted exactly once.
-    final dropped = _trackingPoints.sublist(0, removeCount + 1);
-    _carriedDistanceKm += TrackingResult.calculateDistanceKm(
-      dropped,
+  /// Dropping the oldest points instead would leave the trip without its
+  /// start: the address and the map would begin somewhere along the way.
+  void _makeRoomForPoints() {
+    _carriedDistanceKm += TrackingResult.thinOut(
+      _trackingPoints,
       minimumSegmentDistanceMeters: _autoRouteSegmentMeters,
     );
-    _trackingPoints.removeRange(0, removeCount);
 
     if (kDebugMode) {
       debugPrint(
-        '[AutoDetection] trimmed $removeCount points — '
+        '[AutoDetection] thinned to ${_trackingPoints.length} points — '
         'carried=${_carriedDistanceKm.toStringAsFixed(2)} km',
       );
     }
@@ -698,6 +794,8 @@ class AutoTripDetectionService {
       ..addAll(_monitoringBuffer);
     _tripRawPointCount = _trackingPoints.length;
     _tripDroppedPointCount = 0;
+    _maxGapSeconds = TrackingResult.largestGapSeconds(_trackingPoints);
+    _tripMaxGapSeconds = _maxGapSeconds;
     _carriedDistanceKm = 0;
     _lastCheckpointAt = null;
     _tripStartedAt = _trackingPoints.isNotEmpty
@@ -708,6 +806,7 @@ class AutoTripDetectionService {
         ? _trackingPoints.last
         : null;
     _lastMovementTime = _lastMovementPoint?.timestamp ?? DateTime.now();
+    _clearMoves();
 
     stateNotifier.value = AutoDetectionState.tracking;
     unawaited(_checkpointIfDue());
@@ -765,6 +864,7 @@ class AutoTripDetectionService {
         ? points.length
         : _tripRawPointCount;
     final droppedPointCount = fromMonitoringBuffer ? 0 : _tripDroppedPointCount;
+    final maxGapSeconds = fromMonitoringBuffer ? null : _tripMaxGapSeconds;
     _trackingPoints.clear();
     _carriedDistanceKm = 0;
     _tripStartedAt = null;
@@ -795,6 +895,7 @@ class AutoTripDetectionService {
       droppedPointCountOverride: droppedPointCount,
       carriedDistanceKm: carriedDistanceKm,
       startedAtOverride: startedAt,
+      maxGapSecondsOverride: maxGapSeconds,
     );
 
     if (result == null) {
@@ -921,19 +1022,21 @@ class AutoTripDetectionService {
 
   void _resetMonitoringBuffers() {
     _monitoringBuffer.clear();
+    _startPoints.clear();
     _consecutiveSpeedCount = 0;
+    _lastPosition = null;
   }
 
   void _resetAll() {
     _carriedDistanceKm = 0;
     _tripStartedAt = null;
     _lastCheckpointAt = null;
-    _monitoringBuffer.clear();
-    _consecutiveSpeedCount = 0;
+    _resetMonitoringBuffers();
     _trackingPoints.clear();
     activeRouteNotifier.value = const [];
     _lastMovementTime = null;
     _lastMovementPoint = null;
+    _clearMoves();
     _tripRawPointCount = 0;
     _tripDroppedPointCount = 0;
   }
