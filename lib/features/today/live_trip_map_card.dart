@@ -10,10 +10,15 @@ class LiveTripMapCard extends StatelessWidget {
     super.key,
     required this.strings,
     this.bottomSpacing = 0,
+    this.tileProvider,
   });
 
   final AppStrings strings;
   final double bottomSpacing;
+
+  /// Overridable tile source. Defaults to the network provider in production;
+  /// tests inject an offline provider to avoid real OpenStreetMap requests.
+  final TileProvider? tileProvider;
 
   @override
   Widget build(BuildContext context) {
@@ -33,7 +38,11 @@ class LiveTripMapCard extends StatelessWidget {
 
             if (route.isEmpty) return const SizedBox.shrink();
 
-            final content = _LiveTripMapContent(strings: strings, route: route);
+            final content = _LiveTripMapContent(
+              strings: strings,
+              route: route,
+              tileProvider: tileProvider,
+            );
             if (bottomSpacing <= 0) return content;
             return Column(
               children: [
@@ -55,15 +64,81 @@ class LiveTripMapCard extends StatelessWidget {
   }
 }
 
-class _LiveTripMapContent extends StatelessWidget {
-  const _LiveTripMapContent({required this.strings, required this.route});
+/// One map for the whole trip: new points only redraw the line and the
+/// marker. The camera follows the trip until the user moves the map, then
+/// stays where the user left it until they ask to follow the trip again.
+class _LiveTripMapContent extends StatefulWidget {
+  const _LiveTripMapContent({
+    required this.strings,
+    required this.route,
+    this.tileProvider,
+  });
 
   final AppStrings strings;
   final List<LatLng> route;
+  final TileProvider? tileProvider;
+
+  @override
+  State<_LiveTripMapContent> createState() => _LiveTripMapContentState();
+}
+
+class _LiveTripMapContentState extends State<_LiveTripMapContent> {
+  static const double _closeZoom = 16;
+
+  final MapController _mapController = MapController();
+
+  // Made once for the map's life. A tile layer closes only the provider it
+  // holds last, so a fresh network provider on every point would leave its
+  // HTTP client open each time.
+  late final TileProvider _tileProvider =
+      widget.tileProvider ?? NetworkTileProvider();
+
+  bool _followingTrip = true;
+
+  @override
+  void didUpdateWidget(_LiveTripMapContent oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_followingTrip) _showRoute();
+  }
+
+  @override
+  void dispose() {
+    _mapController.dispose();
+    super.dispose();
+  }
+
+  /// The view the map opens with: the whole route, or the only point.
+  void _showRoute() {
+    final route = widget.route;
+    if (route.length >= 2) {
+      _mapController.fitCamera(_routeFit(route));
+    } else {
+      _mapController.move(route.last, _closeZoom);
+    }
+  }
+
+  static CameraFit _routeFit(List<LatLng> route) => CameraFit.coordinates(
+    coordinates: route,
+    padding: const EdgeInsets.all(48),
+    maxZoom: _closeZoom,
+  );
+
+  void _handlePositionChanged(MapCamera camera, bool hasGesture) {
+    // Moves made here (following, the first fit) come without a gesture.
+    if (!hasGesture || !_followingTrip) return;
+    setState(() => _followingTrip = false);
+  }
+
+  void _followTripAgain() {
+    setState(() => _followingTrip = true);
+    _showRoute();
+  }
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final strings = widget.strings;
+    final route = widget.route;
     final current = route.last;
     final hasPolyline =
         route.length >= 2 && !_samePoint(route.first, route.last);
@@ -90,30 +165,24 @@ class _LiveTripMapContent extends StatelessWidget {
           SizedBox(
             height: 240,
             child: FlutterMap(
-              key: ValueKey(
-                '${current.latitude.toStringAsFixed(5)},${current.longitude.toStringAsFixed(5)},${route.length}',
-              ),
+              mapController: _mapController,
               options: MapOptions(
                 initialCenter: current,
-                initialZoom: 16,
-                initialCameraFit: route.length >= 2
-                    ? CameraFit.coordinates(
-                        coordinates: route,
-                        padding: const EdgeInsets.all(48),
-                        maxZoom: 16,
-                      )
-                    : null,
+                initialZoom: _closeZoom,
+                initialCameraFit: route.length >= 2 ? _routeFit(route) : null,
                 interactionOptions: const InteractionOptions(
                   flags:
                       InteractiveFlag.pinchZoom |
                       InteractiveFlag.drag |
                       InteractiveFlag.doubleTapZoom,
                 ),
+                onPositionChanged: _handlePositionChanged,
               ),
               children: [
                 TileLayer(
                   urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                   userAgentPackageName: 'app.routemint',
+                  tileProvider: _tileProvider,
                 ),
                 PolylineLayer(
                   polylines: [
@@ -157,6 +226,18 @@ class _LiveTripMapContent extends StatelessWidget {
                     TextSourceAttribution('OpenStreetMap contributors'),
                   ],
                 ),
+                if (!_followingTrip)
+                  Align(
+                    alignment: AlignmentDirectional.topEnd,
+                    child: Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: ElevatedButton.icon(
+                        onPressed: _followTripAgain,
+                        icon: const Icon(Icons.my_location),
+                        label: Text(strings.followTrip),
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),

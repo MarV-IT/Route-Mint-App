@@ -2211,6 +2211,15 @@ class AppStrings {
     fa: 'نقشه زنده سفر',
   );
 
+  String get followTrip => _value(
+    en: 'Follow trip',
+    es: 'Seguir el viaje',
+    fr: 'Suivre le trajet',
+    ru: 'Следить за поездкой',
+    uk: 'Стежити за поїздкою',
+    fa: 'دنبال کردن سفر',
+  );
+
   String get autoTripDetectionDescription => _value(
     en: 'MarV Route can detect potential trips and ask you to review them.',
     es: 'MarV Route puede detectar viajes potenciales y pedirte que los revises.',
